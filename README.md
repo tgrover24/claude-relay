@@ -1,0 +1,91 @@
+# claude-relay: proxy when reachable, your claude.ai login when not
+
+A local relay for Claude Code in front of a
+[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) server reached over Tailscale.
+
+For apps that start Claude Code themselves (T3 Code, the desktop app, IDE extensions) and for
+the CLI. A small program runs on the laptop at `http://127.0.0.1:8318`, and Claude Code's
+`~/.claude/settings.json` points there with **only** `ANTHROPIC_BASE_URL`. Claude Code then keeps
+its claude.ai login, and for every request the relay decides:
+
+| Situation | Where the request goes |
+|---|---|
+| Proxy reachable, with a Claude account signed in | Your proxy, with the proxy key in place of your login |
+| Proxy unreachable (Tailscale blocked or off, proxy down, laptop at home asleep) | Straight to Anthropic, unchanged, on this laptop's own claude.ai login |
+| Proxy reachable but all its accounts at their limits | The proxy's limit error is passed on (no fallback) |
+| Anything that is not a message (account and other endpoints) | Straight to Anthropic |
+
+The relay checks the proxy every 20 seconds, and also switches at once if a request to the
+proxy fails, so a running session moves over by itself, without a restart. When the proxy comes
+back, the next check moves traffic back to it.
+
+## Install on Windows (no admin needed)
+
+On the laptop, in PowerShell:
+
+```powershell
+$f = "$env:TEMP\install-relay.ps1"
+Invoke-WebRequest https://github.com/tgrover24/claude-relay/releases/latest/download/install-relay.ps1 -OutFile $f -UseBasicParsing
+powershell -ExecutionPolicy Bypass -File $f
+```
+
+It asks for the proxy address and the API key (the "API key" line of `secrets.txt` on the
+machine running the proxy), unless they are already in `~/.cliproxy`. It then:
+
+1. saves them in `~/.cliproxy`, readable only by you;
+2. installs `claude-relay.exe` in `%LOCALAPPDATA%\Programs\claude-relay`;
+3. sets it to start at every login and starts it now;
+4. sets `ANTHROPIC_BASE_URL` to `http://127.0.0.1:8318` in `~/.claude/settings.json` (a copy of
+   the old file is kept as `settings.json.before-relay`) and removes any `ANTHROPIC_AUTH_TOKEN`
+   or `ANTHROPIC_API_KEY` there.
+
+Then start a new T3 Code thread. Run the same commands again to update.
+
+The laptop must be signed in to Claude Code with a claude.ai account for the fallback to work
+(`claude auth status` shows `"authMethod": "claude.ai"`; T3 Code signs you in the same way).
+
+## See which account is answering
+
+Open **http://127.0.0.1:8318/** in a browser (bookmark it, or keep it in a pinned tab). It shows:
+
+- which account answered the last request, or that the relay is on this laptop's claude.ai login
+  because the proxy is not reachable (the tab title says the same, so a pinned tab is enough);
+- which account the next request goes to, and why;
+- each account's 5-hour and weekly windows: how much is used and when each resets, and whether an
+  account is cooling down at a limit.
+
+The page updates every 5 seconds. A Windows notification also appears when the account answering
+requests changes, and when the relay falls back to the claude.ai login or goes back to the proxy.
+To turn the notifications off, add `RELAY_NOTIFY=off` to `~/.cliproxy`.
+
+The accounts need a [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) build that answers
+`GET /v1/reset-aware/status` (the reset-aware routing strategy); with another proxy
+the page shows only whether messages go through the proxy.
+
+http://127.0.0.1:8318/relay/status gives the same in plain text. The log is
+`%LOCALAPPDATA%\claude-relay\relay.log` (switches between proxy and direct, account changes, and
+errors).
+
+## Uninstall
+
+Run `uninstall-relay.ps1` from the same release. It removes the relay, the login entry and the
+`ANTHROPIC_BASE_URL` setting, and keeps `~/.cliproxy`.
+
+## Limits
+
+- If the relay itself is not running, Claude Code cannot connect at all. It starts at every
+  login; if it ever stops, run `%LOCALAPPDATA%\Programs\claude-relay\claude-relay.exe` or the
+  installer again.
+- A work laptop's security software may block programs it does not recognize. If the installer
+  says the relay did not start, check with your IT rules first.
+- If the network needs a corporate web proxy, set `HTTPS_PROXY` for your user: the relay uses
+  it for Anthropic (never for the tailnet).
+- The fallback uses whichever claude.ai account that laptop is signed in to, with that account's
+  own limits.
+
+## Build
+
+```sh
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.1.0" -o claude-relay-windows-amd64.exe .
+go test ./...
+```

@@ -1,0 +1,78 @@
+# Installs claude-relay for the current Windows user (no admin needed) and points Claude Code
+# at it, so T3 Code and every other Claude Code app use your proxy when it is reachable and
+# your own claude.ai login when it is not.
+#
+#   powershell -ExecutionPolicy Bypass -File install-relay.ps1 [-Url https://...] [-Key sk-cpa-...]
+#
+# Safe to run again to update. Undo with uninstall-relay.ps1.
+param(
+    [string]$Url,
+    [string]$Key,
+    [string]$Exe
+)
+$ErrorActionPreference = 'Stop'
+$release = 'https://github.com/tgrover24/claude-relay/releases/download/v1.1.0'
+$dir = Join-Path $env:LOCALAPPDATA 'Programs\claude-relay'
+$target = Join-Path $dir 'claude-relay.exe'
+$settingsFile = Join-Path $HOME '.cliproxy'
+$claudeSettings = Join-Path $HOME '.claude\settings.json'
+$relayUrl = 'http://127.0.0.1:8318'
+
+# 1. Proxy address and key in ~/.cliproxy.
+$lines = @()
+if (Test-Path $settingsFile) { $lines = @(Get-Content $settingsFile) }
+function Get-Setting($name) { ($lines | Where-Object { $_ -match "^\s*$name\s*=" } | Select-Object -Last 1) -replace "^\s*$name\s*=\s*", '' }
+if (-not $Url) { $Url = Get-Setting 'CLIPROXY_URL' }
+if (-not $Key) { $Key = Get-Setting 'CLIPROXY_KEY' }
+if (-not $Url) { $Url = Read-Host 'Proxy address (for example https://cliproxy.your-tailnet.ts.net)' }
+if (-not $Key) { $Key = Read-Host 'Proxy API key (the "API key" line of secrets.txt)' }
+$keep = $lines | Where-Object { $_ -notmatch '^\s*(CLIPROXY_URL|CLIPROXY_KEY)\s*=' }
+Set-Content -Path $settingsFile -Encoding ascii -Value (@($keep) + "CLIPROXY_URL=$($Url.TrimEnd('/'))" + "CLIPROXY_KEY=$Key")
+icacls $settingsFile /inheritance:r /grant:r "${env:USERNAME}:(R,W)" | Out-Null
+Write-Host "Saved the proxy address and key in $settingsFile"
+
+# 2. The program itself.
+Get-Process claude-relay -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep -Milliseconds 500
+New-Item -ItemType Directory -Force $dir | Out-Null
+if (-not $Exe) {
+    $local = Join-Path $PSScriptRoot 'claude-relay.exe'
+    if (Test-Path $local) { $Exe = $local }
+}
+if ($Exe) {
+    Copy-Item $Exe $target -Force
+} else {
+    $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'amd64' }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest "$release/claude-relay-windows-$arch.exe" -OutFile $target -UseBasicParsing
+}
+Write-Host "Installed $target"
+
+# 3. Start at every login, then start now.
+Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'claude-relay' -Value "`"$target`""
+Start-Process -FilePath $target -WindowStyle Hidden
+$status = $null
+for ($i = 0; $i -lt 20 -and -not $status; $i++) {
+    Start-Sleep -Milliseconds 500
+    try { $status = (Invoke-WebRequest "$relayUrl/relay/status" -UseBasicParsing -TimeoutSec 2).Content } catch { }
+}
+if (-not $status) { throw "claude-relay did not start. Claude Code settings were not changed. Log: $env:LOCALAPPDATA\claude-relay\relay.log" }
+Write-Host $status
+
+# 4. Point Claude Code at the relay: only ANTHROPIC_BASE_URL, so the claude.ai login stays in use.
+New-Item -ItemType Directory -Force (Split-Path $claudeSettings) | Out-Null
+$json = [pscustomobject]@{}
+if (Test-Path $claudeSettings) {
+    $raw = [IO.File]::ReadAllText($claudeSettings)
+    if ($raw.Trim()) {
+        try { $json = $raw | ConvertFrom-Json } catch { throw "$claudeSettings is not valid JSON, so it was left alone. Fix it and run this again. ($($_.Exception.Message))" }
+    }
+    Copy-Item $claudeSettings "$claudeSettings.before-relay" -Force
+}
+if (-not $json.PSObject.Properties['env']) { $json | Add-Member -NotePropertyName env -NotePropertyValue ([pscustomobject]@{}) }
+foreach ($name in 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY') { $json.env.PSObject.Properties.Remove($name) }
+if ($json.env.PSObject.Properties['ANTHROPIC_BASE_URL']) { $json.env.ANTHROPIC_BASE_URL = $relayUrl }
+else { $json.env | Add-Member -NotePropertyName ANTHROPIC_BASE_URL -NotePropertyValue $relayUrl }
+[IO.File]::WriteAllText($claudeSettings, ($json | ConvertTo-Json -Depth 50), (New-Object Text.UTF8Encoding $false))
+Write-Host "Claude Code now uses $relayUrl (backup: $claudeSettings.before-relay)"
+Write-Host 'Start a new T3 Code thread (or restart Claude Code) to pick it up.'
