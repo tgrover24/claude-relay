@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 870" width="1400" height="870" role="img" aria-label="Setting up a new machine: read the site sheet, then follow one of three paths (a laptop, the server, or another Claude account), and finish with the same verification checks." font-family="Segoe UI, system-ui, -apple-system, Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="s-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker>
+  </defs>
+
+  <rect x="0" y="0" width="1400" height="870" rx="16" fill="#ffffff" stroke="#e5e7eb"/>
+  <text x="40" y="52" font-size="24" font-weight="700" fill="#111827">Setting up a new machine</text>
+  <text x="40" y="80" font-size="14" fill="#4b5563">Give an AI agent the private site sheet and the setup procedure (deploy/SETUP.md). This is the path it follows.</text>
+
+  <!-- Start -->
+  <rect x="460" y="108" width="480" height="64" rx="12" fill="#f9fafb" stroke="#9ca3af"/>
+  <text x="700" y="136" font-size="14" font-weight="700" fill="#111827" text-anchor="middle">Start: read the site sheet</text>
+  <text x="700" y="157" font-size="12" fill="#6b7280" text-anchor="middle">proxy address, server, where the keys are · ask for the API key in a secret prompt</text>
+  <line x1="700" y1="172" x2="700" y2="202" stroke="#4b5563" stroke-width="1.5" marker-end="url(#s-gray)"/>
+  <rect x="560" y="206" width="280" height="44" rx="22" fill="#f3f4f6" stroke="#9ca3af"/>
+  <text x="700" y="233" font-size="14" font-weight="700" fill="#111827" text-anchor="middle">What are you adding?</text>
+
+  <!-- Branch lines -->
+  <polyline points="700,250 700,272" fill="none" stroke="#4b5563" stroke-width="1.5"/>
+  <polyline points="240,272 1160,272" fill="none" stroke="#4b5563" stroke-width="1.5"/>
+  <line x1="240" y1="272" x2="240" y2="296" stroke="#4b5563" stroke-width="1.5" marker-end="url(#s-gray)"/>
+  <line x1="700" y1="272" x2="700" y2="296" stroke="#4b5563" stroke-width="1.5" marker-end="url(#s-gray)"/>
+  <line x1="1160" y1="272" x2="1160" y2="296" stroke="#4b5563" stroke-width="1.5" marker-end="url(#s-gray)"/>
+
+  <!-- Column A: laptop -->
+  <rect x="40" y="300" width="400" height="310" rx="14" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+  <text x="60" y="330" font-size="16" font-weight="700" fill="#1e3a8a">A laptop or desktop</text>
+  <text x="60" y="349" font-size="12" fill="#1d4ed8">Windows installer (Mac or Linux: build it by hand)</text>
+  <g font-size="13" fill="#111827">
+    <circle cx="70" cy="385" r="11" fill="#2563eb"/><text x="70" y="389" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+    <text x="92" y="390" font-weight="600">Check it is signed in to Claude Code</text>
+    <text x="92" y="409" font-size="12" fill="#4b5563">with a claude.ai account: that login is the fallback</text>
+    <circle cx="70" cy="445" r="11" fill="#2563eb"/><text x="70" y="449" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+    <text x="92" y="450" font-weight="600">Run the claude-relay installer</text>
+    <text x="92" y="469" font-size="12" fill="#4b5563">with the proxy address and the API key</text>
+    <circle cx="70" cy="505" r="11" fill="#2563eb"/><text x="70" y="509" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+    <text x="92" y="510" font-weight="600">Start a new T3 Code thread</text>
+    <text x="92" y="529" font-size="12" fill="#4b5563">Claude Code now goes through the relay</text>
+    <text x="60" y="584" font-size="12" fill="#1d4ed8">About 5 minutes. Run it at home with Tailscale on.</text>
+  </g>
+
+  <!-- Column B: server -->
+  <rect x="500" y="300" width="400" height="310" rx="14" fill="#f9fafb" stroke="#4b5563" stroke-width="1.5"/>
+  <text x="520" y="330" font-size="16" font-weight="700" fill="#111827">The server (new or rebuilt)</text>
+  <text x="520" y="349" font-size="12" fill="#4b5563">Unraid template, or Docker Compose on any host</text>
+  <g font-size="13" fill="#111827">
+    <circle cx="530" cy="385" r="11" fill="#4b5563"/><text x="530" y="389" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+    <text x="552" y="390" font-weight="600">Stop any proxy that holds the accounts</text>
+    <text x="552" y="409" font-size="12" fill="#4b5563">only one may run with them at a time</text>
+    <circle cx="530" cy="437" r="11" fill="#4b5563"/><text x="530" y="441" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+    <text x="552" y="442" font-weight="600">Create the folders and config.yaml</text>
+    <text x="552" y="461" font-size="12" fill="#4b5563">reuse the existing keys, so laptops keep working</text>
+    <circle cx="530" cy="489" r="11" fill="#4b5563"/><text x="530" y="493" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+    <text x="552" y="494" font-weight="600">Copy in the account files</text>
+    <circle cx="530" cy="527" r="11" fill="#4b5563"/><text x="530" y="531" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+    <text x="552" y="532" font-weight="600">Install the template, start the container</text>
+    <circle cx="530" cy="565" r="11" fill="#4b5563"/><text x="530" y="569" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+    <text x="552" y="570" font-weight="600">Approve it on the tailnet</text>
+    <text x="552" y="589" font-size="12" fill="#4b5563">new address? update each laptop's ~/.cliproxy</text>
+  </g>
+
+  <!-- Column C: account -->
+  <rect x="960" y="300" width="400" height="310" rx="14" fill="#ecfdf5" stroke="#10b981" stroke-width="1.5"/>
+  <text x="980" y="330" font-size="16" font-weight="700" fill="#065f46">Another Claude account</text>
+  <text x="980" y="349" font-size="12" fill="#047857">in the management panel, from any tailnet device</text>
+  <g font-size="13" fill="#111827">
+    <circle cx="990" cy="385" r="11" fill="#10b981"/><text x="990" y="389" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+    <text x="1012" y="390" font-weight="600">Panel → OAuth Login → Claude</text>
+    <text x="1012" y="409" font-size="12" fill="#4b5563">log in with the management key</text>
+    <circle cx="990" cy="445" r="11" fill="#10b981"/><text x="990" y="449" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+    <text x="1012" y="450" font-weight="600">Sign in, in a private browser window</text>
+    <text x="1012" y="469" font-size="12" fill="#4b5563">a fresh window per account</text>
+    <circle cx="990" cy="505" r="11" fill="#10b981"/><text x="990" y="509" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+    <text x="1012" y="510" font-weight="600">Paste the localhost address it lands on</text>
+    <text x="1012" y="529" font-size="12" fill="#4b5563">into Submit Callback URL (the page won't load)</text>
+    <text x="980" y="584" font-size="12" fill="#047857">Routing picks it up at once; no restart.</text>
+  </g>
+
+  <!-- Converge -->
+  <polyline points="240,610 240,640 1160,640 1160,610" fill="none" stroke="#4b5563" stroke-width="1.5"/>
+  <line x1="700" y1="610" x2="700" y2="640" stroke="#4b5563" stroke-width="1.5"/>
+  <line x1="700" y1="640" x2="700" y2="668" stroke="#4b5563" stroke-width="1.5" marker-end="url(#s-gray)"/>
+
+  <!-- Verify -->
+  <rect x="380" y="672" width="640" height="126" rx="14" fill="#f0fdf4" stroke="#16a34a" stroke-width="1.5"/>
+  <text x="700" y="700" font-size="16" font-weight="700" fill="#14532d" text-anchor="middle">Verify</text>
+  <g font-size="13" fill="#111827">
+    <text x="404" y="728"><tspan fill="#16a34a" font-weight="700">✓ </tspan>The relay page (127.0.0.1:8318) says “via the proxy” and lists every account</text>
+    <text x="404" y="751"><tspan fill="#16a34a" font-weight="700">✓ </tspan>With Tailscale off, Claude still answers, on the laptop's claude.ai login</text>
+    <text x="404" y="774"><tspan fill="#16a34a" font-weight="700">✓ </tspan>The panel accepts the management key, and the log shows “now using …”</text>
+  </g>
+
+  <!-- Rules -->
+  <rect x="40" y="818" width="1320" height="36" rx="8" fill="#fef2f2" stroke="#ef4444"/>
+  <text x="60" y="841" font-size="13" fill="#7f1d1d"><tspan font-weight="700">Two rules that break it silently: </tspan>only one proxy may hold the accounts at a time  ·  settings.json gets ANTHROPIC_BASE_URL only, never ANTHROPIC_AUTH_TOKEN</text>
+</svg>

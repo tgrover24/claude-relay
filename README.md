@@ -3,6 +3,11 @@
 A local relay for Claude Code in front of a
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) server reached over Tailscale.
 
+![How it works: Claude Code on each laptop goes through claude-relay and Tailscale to a proxy on a home server that picks a Claude account per request, and straight to Anthropic on the laptop's own login when the server is unreachable](docs/how-it-works.svg)
+
+Setting up another machine follows [this path](docs/new-machine-setup.svg). PNG copies of both
+pictures are in [docs/](docs/) for slides and messages.
+
 For apps that start Claude Code themselves (T3 Code, the desktop app, IDE extensions) and for
 the CLI. A small program runs on the laptop at `http://127.0.0.1:8318`, and Claude Code's
 `~/.claude/settings.json` points there with **only** `ANTHROPIC_BASE_URL`. Claude Code then keeps
