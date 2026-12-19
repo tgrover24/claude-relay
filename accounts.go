@@ -17,25 +17,36 @@ import (
 	"time"
 )
 
-// proxyStatus mirrors the proxy's /v1/reset-aware/status answer.
+// proxyStatus mirrors the proxy's /v1/reset-aware/status answer. Codex is present when the
+// proxy has Codex accounts (proxy builds from 2026-12-19 on).
 type proxyStatus struct {
-	LastServed *struct {
-		ID    string    `json:"id"`
-		Model string    `json:"model"`
-		At    time.Time `json:"at"`
-	} `json:"last_served"`
-	Next       string         `json:"next"`
-	NextReason string         `json:"next_reason"`
+	LastServed *proxyServed    `json:"last_served"`
+	Next       string          `json:"next"`
+	NextReason string          `json:"next_reason"`
+	Accounts   []proxyAccount  `json:"accounts"`
+	Codex      *proxyCodexInfo `json:"codex,omitempty"`
+}
+
+type proxyServed struct {
+	ID    string    `json:"id"`
+	Model string    `json:"model"`
+	At    time.Time `json:"at"`
+}
+
+// proxyCodexInfo lists the proxy's Codex accounts. They take turns, so there is no next pick.
+type proxyCodexInfo struct {
+	LastServed *proxyServed   `json:"last_served"`
 	Accounts   []proxyAccount `json:"accounts"`
 }
 
 type proxyAccount struct {
-	ID       string      `json:"id"`
-	Email    string      `json:"email"`
-	State    string      `json:"state"`
-	Until    *time.Time  `json:"until"`
-	FiveHour proxyWindow `json:"five_hour"`
-	Weekly   proxyWindow `json:"weekly"`
+	ID         string      `json:"id"`
+	Email      string      `json:"email"`
+	State      string      `json:"state"`
+	Until      *time.Time  `json:"until"`
+	ObservedAt *time.Time  `json:"observed_at"`
+	FiveHour   proxyWindow `json:"five_hour"`
+	Weekly     proxyWindow `json:"weekly"`
 }
 
 type proxyWindow struct {

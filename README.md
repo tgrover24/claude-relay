@@ -75,7 +75,10 @@ Open **http://127.0.0.1:8318/** in a browser (bookmark it, or keep it in a pinne
 - which account the next request goes to, and why;
 - each account's 5-hour and weekly windows: how much is used and when each resets, and whether an
   account is cooling down at a limit;
-- whether Codex goes through the proxy or uses this laptop's ChatGPT login, and why.
+- a Codex section: whether Codex goes through the proxy or uses this laptop's ChatGPT login (and
+  why), which Codex account answered the last request, and each Codex account's 5-hour and weekly
+  windows. The proxy learns those windows from Codex's replies, so they show "not known yet" until
+  a Codex request has gone through it since it last started.
 
 The page updates every 5 seconds. A Windows notification also appears when the account answering
 requests changes, and when the relay falls back to the claude.ai login or goes back to the proxy.
@@ -112,6 +115,6 @@ Run `uninstall-relay.ps1` from the same release. It removes the relay, the login
 ## Build
 
 ```sh
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.2.0" -o claude-relay-windows-amd64.exe .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.3.0" -o claude-relay-windows-amd64.exe .
 go test ./...
 ```

@@ -257,7 +257,7 @@ func (r *relay) check() {
 	claudeChanged := r.setLane(&r.claude, claudeReason == "", claudeReason)
 	codexChanged := r.setLane(&r.codex, codexReason == "", codexReason)
 	r.announce(claudeChanged, codexChanged)
-	if claudeReason == "" {
+	if claudeReason == "" || codexReason == "" {
 		r.setAccounts(r.fetchAccounts(cfg))
 	}
 }

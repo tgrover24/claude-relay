@@ -23,6 +23,8 @@ h1 { font-size: 26px; margin: 0 0 6px; word-break: break-all; }
 .chip.direct { color:var(--warn); border-color:currentColor; }
 .next { color:var(--muted); margin: 10px 0 22px; }
 .problem { color:var(--warn); margin: 6px 0 0; }
+h2 { font-size: 22px; margin: 0 0 6px; word-break: break-all; }
+.eyebrow.section { margin-top: 34px; }
 .cards { display:grid; gap:14px; }
 .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
 .card.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
@@ -48,8 +50,13 @@ footer div { margin-top:2px; word-break: break-all; }
   <span id="mode" class="chip"></span>
   <p id="problem" class="problem" hidden></p>
   <p id="next" class="next"></p>
-  <p id="codex" class="next"></p>
   <div id="cards" class="cards"></div>
+  <p class="eyebrow section">Codex is answering with</p>
+  <h2 id="codex-inuse">&hellip;</h2>
+  <span id="codex-mode" class="chip"></span>
+  <p id="codex-problem" class="problem" hidden></p>
+  <p id="codex-when" class="next"></p>
+  <div id="codex-cards" class="cards"></div>
   <footer id="foot"></footer>
 </main>
 <script>
@@ -66,6 +73,33 @@ function windowRow(title, w, idleText) {
   const bar = el('div', 'bar'); const fill = el('div', 'fill' + (pct >= 80 ? ' high' : ''));
   fill.style.width = (pct || 0) + '%'; bar.append(fill); box.append(label, bar); return box;
 }
+function accountCard(acc, inUse, next) {
+  const card = el('div', 'card' + (inUse ? ' active' : '')); const head = el('div', 'card-head');
+  head.append(el('div', 'name', acc.email || acc.id)); const badges = el('div', 'badges');
+  if (inUse) badges.append(el('span', 'badge use', 'in use'));
+  if (next && !inUse) badges.append(el('span', 'badge', 'next'));
+  if (acc.state !== 'ready') badges.append(el('span', 'badge cool', acc.state + (acc.until ? ' until ' + fmtTime(acc.until) : '')));
+  head.append(badges); card.append(head);
+  card.append(windowRow('5-hour', acc.five_hour, acc.observed_at ? 'not started' : 'not known yet'));
+  card.append(windowRow('Weekly', acc.weekly, 'not known yet'));
+  return card;
+}
+function showCodex(c, pc) {
+  const viaProxy = c.mode === 'proxy';
+  const served = viaProxy && pc && pc.last_served ? pc.last_served : null;
+  const accounts = (viaProxy && pc && pc.accounts) || [];
+  const label = id => { const a = accounts.find(x => x.id === id); return a ? (a.email || a.id) : id; };
+  document.getElementById('codex-inuse').textContent = !viaProxy ? 'this laptop\'s ChatGPT login'
+    : served ? label(served.id) : 'the proxy (no Codex request yet)';
+  const mode = document.getElementById('codex-mode');
+  mode.className = 'chip ' + (viaProxy ? 'proxy' : 'direct'); mode.textContent = viaProxy ? 'via the proxy' : 'direct, ChatGPT login';
+  const problem = document.getElementById('codex-problem');
+  problem.hidden = viaProxy || !c.problem; problem.textContent = c.problem ? 'Proxy: ' + c.problem : '';
+  document.getElementById('codex-when').textContent = served ? 'Last request: ' + (served.model || 'Codex') + ', ' + fmtTime(served.at)
+    : viaProxy && accounts.length ? 'Usage shows after the first Codex request through the proxy.' : '';
+  const cards = document.getElementById('codex-cards'); cards.replaceChildren();
+  for (const acc of accounts) cards.append(accountCard(acc, served && acc.id === served.id, false));
+}
 async function refresh() {
   let s;
   try { s = await (await fetch('/relay/status.json', {cache: 'no-store'})).json(); }
@@ -81,23 +115,11 @@ async function refresh() {
   document.getElementById('next').textContent = a && a.next ? 'Next request goes to ' + s.next_label + ': ' + a.next_reason + '.' : '';
   const cards = document.getElementById('cards'); cards.replaceChildren();
   const served = a && a.last_served ? a.last_served.id : '';
-  for (const acc of (a && a.accounts) || []) {
-    const inUse = s.mode === 'proxy' && acc.id === served;
-    const card = el('div', 'card' + (inUse ? ' active' : '')); const head = el('div', 'card-head');
-    head.append(el('div', 'name', acc.email || acc.id)); const badges = el('div', 'badges');
-    if (inUse) badges.append(el('span', 'badge use', 'in use'));
-    if (acc.id === (a.next || '') && !inUse) badges.append(el('span', 'badge', 'next'));
-    if (acc.state !== 'ready') badges.append(el('span', 'badge cool', acc.state + (acc.until ? ' until ' + fmtTime(acc.until) : '')));
-    head.append(badges); card.append(head);
-    card.append(windowRow('5-hour', acc.five_hour, acc.observed_at ? 'not started' : 'not known yet'));
-    card.append(windowRow('Weekly', acc.weekly, 'not known yet'));
-    cards.append(card);
-  }
+  for (const acc of (a && a.accounts) || []) cards.append(accountCard(acc, s.mode === 'proxy' && acc.id === served, acc.id === (a.next || '')));
   const c = s.codex || {};
-  document.getElementById('codex').textContent = c.mode === 'proxy' ? 'Codex goes through the proxy.'
-    : 'Codex uses this laptop\'s ChatGPT login' + (c.problem ? ' (' + c.problem + ').' : '.');
+  showCodex(c, a && a.codex);
   const foot = document.getElementById('foot'); foot.replaceChildren();
-  if (a && a.last_served) foot.append(el('div', null, 'Last request: ' + s.served_label + ', ' + (a.last_served.model || 'Claude') + ', ' + fmtTime(a.last_served.at)));
+  if (a && a.last_served) foot.append(el('div', null, 'Last Claude request: ' + s.served_label + ', ' + (a.last_served.model || 'Claude') + ', ' + fmtTime(a.last_served.at)));
   foot.append(el('div', null, 'Claude requests since the relay started: ' + s.via_proxy + ' via proxy, ' + s.direct + ' direct (' + s.fallbacks + ' fallbacks)'));
   foot.append(el('div', null, 'Codex requests: ' + (c.via_proxy || 0) + ' via proxy, ' + (c.direct || 0) + ' direct (' + (c.fallbacks || 0) + ' fallbacks)'));
   foot.append(el('div', null, 'Proxy ' + (s.proxy || 'not set') + ' · checked ' + fmtTime(s.checked_at) + ' · claude-relay ' + s.version));
