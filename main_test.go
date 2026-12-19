@@ -18,14 +18,16 @@ type upstream struct {
 	body   string
 	// accounts answers /v1/reset-aware/status when set; otherwise that path is 404.
 	accounts string
+	// models answers /v1/models; by default it lists one Claude model and no OpenAI model.
+	models string
 }
 
 func newUpstream(t *testing.T, name string, status int) *upstream {
 	t.Helper()
-	u := &upstream{status: status}
+	u := &upstream{status: status, models: `{"data":[{"id":"claude-haiku-5-5","owned_by":"anthropic"}]}`}
 	u.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/models" {
-			_, _ = io.WriteString(w, `{"data":[{"id":"claude-haiku-5-5"}]}`)
+			_, _ = io.WriteString(w, u.models)
 			return
 		}
 		if r.URL.Path == "/v1/reset-aware/status" {
@@ -53,12 +55,9 @@ func newTestRelay(t *testing.T, proxyURL string) *relay {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return &relay{
-		settingsPath: path,
-		direct:       newTransport(false),
-		tailnet:      newTransport(false),
-		checkNow:     make(chan struct{}, 1),
-	}
+	r := newRelay(path)
+	r.direct = newTransport(false)
+	return r
 }
 
 func do(t *testing.T, r *relay, path string) (int, string) {
@@ -111,7 +110,7 @@ func TestUnreachableProxyFallsBackToLogin(t *testing.T) {
 	if direct.body != `{"model":"claude-haiku-5-5"}` {
 		t.Fatalf("direct body = %q, want the request replayed unchanged", direct.body)
 	}
-	if _, up := r.snapshot(); up {
+	if _, up := r.snapshot(&r.claude); up {
 		t.Fatalf("proxy still marked up after it failed")
 	}
 }

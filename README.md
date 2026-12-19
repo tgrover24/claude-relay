@@ -1,6 +1,6 @@
-# claude-relay: proxy when reachable, your claude.ai login when not
+# claude-relay: proxy when reachable, your own login when not
 
-A local relay for Claude Code in front of a
+A local relay for Claude Code and the Codex CLI in front of a
 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) server reached over Tailscale.
 
 ![How it works: Claude Code on each laptop goes through claude-relay and Tailscale to a proxy on a home server that picks a Claude account per request, and straight to Anthropic on the laptop's own login when the server is unreachable](docs/how-it-works.svg)
@@ -19,6 +19,18 @@ its claude.ai login, and for every request the relay decides:
 | Proxy unreachable (Tailscale blocked or off, proxy down, laptop at home asleep) | Straight to Anthropic, unchanged, on this laptop's own claude.ai login |
 | Proxy reachable but all its accounts at their limits | The proxy's limit error is passed on (no fallback) |
 | Anything that is not a message (account and other endpoints) | Straight to Anthropic |
+
+Codex works the same way. `~/.codex/config.toml` sets
+`openai_base_url = "http://127.0.0.1:8318/backend-api/codex"`, so Codex keeps its ChatGPT login:
+
+| Codex situation | Where the request goes |
+|---|---|
+| Proxy reachable, with a Codex (ChatGPT) account signed in | Codex turns (`/responses`, also over WebSocket) go to your proxy, with the proxy key in place of your login |
+| Proxy unreachable, or no Codex account on it | Straight to chatgpt.com, unchanged, on this laptop's own ChatGPT login |
+| Anything else (model list, account) | Straight to chatgpt.com |
+
+Claude and Codex are checked separately: a proxy with only Claude accounts sends Codex straight
+to ChatGPT and still takes Claude, and the other way round.
 
 The relay checks the proxy every 20 seconds, and also switches at once if a request to the
 proxy fails, so a running session moves over by itself, without a restart. When the proxy comes
@@ -42,12 +54,17 @@ machine running the proxy), unless they are already in `~/.cliproxy`. It then:
 3. sets it to start at every login and starts it now;
 4. sets `ANTHROPIC_BASE_URL` to `http://127.0.0.1:8318` in `~/.claude/settings.json` (a copy of
    the old file is kept as `settings.json.before-relay`) and removes any `ANTHROPIC_AUTH_TOKEN`
-   or `ANTHROPIC_API_KEY` there.
+   or `ANTHROPIC_API_KEY` there;
+5. sets `openai_base_url` to `http://127.0.0.1:8318/backend-api/codex` in `~/.codex/config.toml`
+   (a copy is kept as `config.toml.before-relay`). If that file picks another `model_provider`,
+   the installer warns that Codex will skip the relay.
 
-Then start a new T3 Code thread. Run the same commands again to update.
+Then restart T3 Code (or start a new thread). Run the same commands again to update.
 
-The laptop must be signed in to Claude Code with a claude.ai account for the fallback to work
-(`claude auth status` shows `"authMethod": "claude.ai"`; T3 Code signs you in the same way).
+For the fallbacks to work, the laptop must be signed in to Claude Code with a claude.ai account
+(`claude auth status` shows `"authMethod": "claude.ai"`; T3 Code signs you in the same way) and,
+to use Codex, to Codex with a ChatGPT account (run `codex login` once). T3 Code lists Codex
+models only when the Codex CLI is installed (`npm install -g @openai/codex`).
 
 ## See which account is answering
 
@@ -57,7 +74,8 @@ Open **http://127.0.0.1:8318/** in a browser (bookmark it, or keep it in a pinne
   because the proxy is not reachable (the tab title says the same, so a pinned tab is enough);
 - which account the next request goes to, and why;
 - each account's 5-hour and weekly windows: how much is used and when each resets, and whether an
-  account is cooling down at a limit.
+  account is cooling down at a limit;
+- whether Codex goes through the proxy or uses this laptop's ChatGPT login, and why.
 
 The page updates every 5 seconds. A Windows notification also appears when the account answering
 requests changes, and when the relay falls back to the claude.ai login or goes back to the proxy.
@@ -74,23 +92,26 @@ errors).
 ## Uninstall
 
 Run `uninstall-relay.ps1` from the same release. It removes the relay, the login entry and the
-`ANTHROPIC_BASE_URL` setting, and keeps `~/.cliproxy`.
+`ANTHROPIC_BASE_URL` and `openai_base_url` settings, and keeps `~/.cliproxy`.
 
 ## Limits
 
-- If the relay itself is not running, Claude Code cannot connect at all. It starts at every
+- If the relay itself is not running, Claude Code and Codex cannot connect at all. It starts at every
   login; if it ever stops, run `%LOCALAPPDATA%\Programs\claude-relay\claude-relay.exe` or the
   installer again.
 - A work laptop's security software may block programs it does not recognize. If the installer
   says the relay did not start, check with your IT rules first.
 - If the network needs a corporate web proxy, set `HTTPS_PROXY` for your user: the relay uses
-  it for Anthropic (never for the tailnet).
-- The fallback uses whichever claude.ai account that laptop is signed in to, with that account's
-  own limits.
+  it for Anthropic and ChatGPT (never for the tailnet).
+- The fallback uses whichever claude.ai or ChatGPT account that laptop is signed in to, with that
+  account's own limits.
+- The Codex model list comes from the laptop's own ChatGPT account, so pick a model the proxy's
+  Codex account can also use.
+- The pictures in docs/ show Claude only; Codex takes the same path.
 
 ## Build
 
 ```sh
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.1.0" -o claude-relay-windows-amd64.exe .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.2.0" -o claude-relay-windows-amd64.exe .
 go test ./...
 ```

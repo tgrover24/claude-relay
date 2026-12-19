@@ -48,6 +48,7 @@ footer div { margin-top:2px; word-break: break-all; }
   <span id="mode" class="chip"></span>
   <p id="problem" class="problem" hidden></p>
   <p id="next" class="next"></p>
+  <p id="codex" class="next"></p>
   <div id="cards" class="cards"></div>
   <footer id="foot"></footer>
 </main>
@@ -92,9 +93,13 @@ async function refresh() {
     card.append(windowRow('Weekly', acc.weekly, 'not known yet'));
     cards.append(card);
   }
+  const c = s.codex || {};
+  document.getElementById('codex').textContent = c.mode === 'proxy' ? 'Codex goes through the proxy.'
+    : 'Codex uses this laptop\'s ChatGPT login' + (c.problem ? ' (' + c.problem + ').' : '.');
   const foot = document.getElementById('foot'); foot.replaceChildren();
   if (a && a.last_served) foot.append(el('div', null, 'Last request: ' + s.served_label + ', ' + (a.last_served.model || 'Claude') + ', ' + fmtTime(a.last_served.at)));
-  foot.append(el('div', null, 'Requests since the relay started: ' + s.via_proxy + ' via proxy, ' + s.direct + ' direct (' + s.fallbacks + ' fallbacks)'));
+  foot.append(el('div', null, 'Claude requests since the relay started: ' + s.via_proxy + ' via proxy, ' + s.direct + ' direct (' + s.fallbacks + ' fallbacks)'));
+  foot.append(el('div', null, 'Codex requests: ' + (c.via_proxy || 0) + ' via proxy, ' + (c.direct || 0) + ' direct (' + (c.fallbacks || 0) + ' fallbacks)'));
   foot.append(el('div', null, 'Proxy ' + (s.proxy || 'not set') + ' · checked ' + fmtTime(s.checked_at) + ' · claude-relay ' + s.version));
 }
 refresh(); setInterval(refresh, 5000);

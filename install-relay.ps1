@@ -1,6 +1,6 @@
 # Installs claude-relay for the current Windows user (no admin needed) and points Claude Code
-# at it, so T3 Code and every other Claude Code app use your proxy when it is reachable and
-# your own claude.ai login when it is not.
+# and Codex at it, so T3 Code, every other Claude Code app and the Codex CLI use your proxy when
+# it is reachable and your own claude.ai or ChatGPT login when it is not.
 #
 #   powershell -ExecutionPolicy Bypass -File install-relay.ps1 [-Url https://...] [-Key sk-cpa-...]
 #
@@ -11,7 +11,7 @@ param(
     [string]$Exe
 )
 $ErrorActionPreference = 'Stop'
-$release = 'https://github.com/tgrover24/claude-relay/releases/download/v1.1.0'
+$release = 'https://github.com/tgrover24/claude-relay/releases/download/v1.2.0'
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\claude-relay'
 $target = Join-Path $dir 'claude-relay.exe'
 $settingsFile = Join-Path $HOME '.cliproxy'
@@ -75,4 +75,23 @@ if ($json.env.PSObject.Properties['ANTHROPIC_BASE_URL']) { $json.env.ANTHROPIC_B
 else { $json.env | Add-Member -NotePropertyName ANTHROPIC_BASE_URL -NotePropertyValue $relayUrl }
 [IO.File]::WriteAllText($claudeSettings, ($json | ConvertTo-Json -Depth 50), (New-Object Text.UTF8Encoding $false))
 Write-Host "Claude Code now uses $relayUrl (backup: $claudeSettings.before-relay)"
-Write-Host 'Start a new T3 Code thread (or restart Claude Code) to pick it up.'
+
+# 5. Point Codex at the relay: only openai_base_url, so the ChatGPT login stays in use. A
+#    top-level key must come before the first [table], so it goes first in the file.
+$codexConfig = Join-Path $HOME '.codex\config.toml'
+New-Item -ItemType Directory -Force (Split-Path $codexConfig) | Out-Null
+$toml = @()
+if (Test-Path $codexConfig) {
+    $toml = @(Get-Content $codexConfig)
+    Copy-Item $codexConfig "$codexConfig.before-relay" -Force
+}
+$firstTable = @(0..$toml.Count | Where-Object { $_ -eq $toml.Count -or $toml[$_] -match '^\s*\[' })[0]
+$top = @(); $rest = @()
+if ($firstTable -gt 0) { $top = @($toml[0..($firstTable - 1)] | Where-Object { $_ -notmatch '^\s*openai_base_url\s*=' }) }
+if ($firstTable -lt $toml.Count) { $rest = @($toml[$firstTable..($toml.Count - 1)]) }
+$codexLines = @("openai_base_url = `"$relayUrl/backend-api/codex`"") + $top + $rest
+[IO.File]::WriteAllLines($codexConfig, [string[]]$codexLines, (New-Object Text.UTF8Encoding $false))
+Write-Host "Codex now uses $relayUrl/backend-api/codex (backup: $codexConfig.before-relay)"
+$provider = $top | Where-Object { $_ -match '^\s*model_provider\s*=' -and $_ -notmatch '"openai"' }
+if ($provider) { Write-Warning "$codexConfig has '$provider', so Codex skips the relay. Remove that line to use it." }
+Write-Host 'Restart T3 Code (or start a new thread) to pick it up. For the Codex fallback, run "codex login" once.'

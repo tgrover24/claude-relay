@@ -89,7 +89,7 @@ func (r *relay) fetchAccounts(cfg settings) (*proxyStatus, string) {
 // inUse describes what is answering Claude Code right now, in plain words.
 func (r *relay) inUseLocked() string {
 	switch {
-	case !r.up:
+	case !r.claude.up:
 		return "this laptop's claude.ai login (proxy not reachable)"
 	case r.accounts == nil:
 		return "the proxy (account unknown)"
@@ -161,6 +161,16 @@ type statusJSON struct {
 	Accounts        *proxyStatus `json:"accounts,omitempty"`
 	NextLabel       string       `json:"next_label,omitempty"`
 	ServedLabel     string       `json:"served_label,omitempty"`
+	Codex           codexJSON    `json:"codex"`
+}
+
+// codexJSON is where Codex turns go.
+type codexJSON struct {
+	Mode      string `json:"mode"`
+	Problem   string `json:"problem,omitempty"`
+	ViaProxy  int    `json:"via_proxy"`
+	Direct    int    `json:"direct"`
+	Fallbacks int    `json:"fallbacks"`
 }
 
 func (r *relay) statusSnapshot() statusJSON {
@@ -168,12 +178,17 @@ func (r *relay) statusSnapshot() statusJSON {
 	defer r.mu.Unlock()
 	out := statusJSON{
 		Version: version, Mode: "proxy", InUse: r.inUseLocked(), Proxy: r.cfg.proxyURL,
-		ProxyProblem: r.reason, CheckedAt: r.checkedAt,
-		ViaProxy: r.toProxy, Direct: r.toDirect, Fallbacks: r.fallbacks,
+		ProxyProblem: r.claude.reason, CheckedAt: r.checkedAt,
+		ViaProxy: r.claude.toProxy, Direct: r.claude.toDirect, Fallbacks: r.claude.fallbacks,
 		AccountsProblem: r.accountsProblem, Accounts: r.accounts,
+		Codex: codexJSON{Mode: "proxy", Problem: r.codex.reason,
+			ViaProxy: r.codex.toProxy, Direct: r.codex.toDirect, Fallbacks: r.codex.fallbacks},
 	}
-	if !r.up {
+	if !r.claude.up {
 		out.Mode = "direct"
+	}
+	if !r.codex.up {
+		out.Codex.Mode = "direct"
 	}
 	if r.accounts != nil {
 		out.NextLabel = r.accounts.label(r.accounts.Next)

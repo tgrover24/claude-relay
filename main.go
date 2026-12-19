@@ -1,14 +1,17 @@
-// claude-relay runs on a laptop and gives Claude Code (T3 Code, the CLI, IDE extensions) one
-// local address that always answers. Point ~/.claude/settings.json at it with only
-// ANTHROPIC_BASE_URL (no ANTHROPIC_AUTH_TOKEN), so Claude Code keeps its claude.ai login.
+// claude-relay runs on a laptop and gives Claude Code (T3 Code, the CLI, IDE extensions) and the
+// Codex CLI one local address that always answers. Point ~/.claude/settings.json at it with only
+// ANTHROPIC_BASE_URL (no ANTHROPIC_AUTH_TOKEN), so Claude Code keeps its claude.ai login, and set
+// openai_base_url = "http://127.0.0.1:8318/backend-api/codex" in ~/.codex/config.toml, so Codex
+// keeps its ChatGPT login.
 //
 // For each request:
-//   - Message requests (/v1/messages...) go to your CLIProxyAPI proxy while it is healthy,
-//     with the proxy key in place of the login token.
+//   - Claude message requests (/v1/messages...) and Codex turns (POST
+//     /backend-api/codex/responses and .../responses/compact) go to your CLIProxyAPI proxy while
+//     it is healthy for them, with the proxy key in place of the login token.
 //   - When the proxy cannot be reached (or answers 502/503/504, as Tailscale Serve does when
-//     the proxy behind it is down), the same request goes straight to api.anthropic.com,
-//     unchanged, so it runs on this laptop's own claude.ai login.
-//   - Everything else (account and other endpoints) always goes to api.anthropic.com.
+//     the proxy behind it is down), the same request goes straight to api.anthropic.com or
+//     chatgpt.com, unchanged, so it runs on this laptop's own claude.ai or ChatGPT login.
+//   - Everything else (account, model list and other endpoints) always goes straight there.
 //
 // Settings are read from ~/.cliproxy (CLIPROXY_URL, CLIPROXY_KEY, optional RELAY_LISTEN and
 // RELAY_NOTIFY=off) and re-read on every health check, so edits apply without a restart.
@@ -37,6 +40,8 @@ import (
 const (
 	defaultListen   = "127.0.0.1:8318"
 	anthropicAPI    = "https://api.anthropic.com"
+	chatgptAPI      = "https://chatgpt.com"
+	codexPrefix     = "/backend-api/codex/"
 	checkInterval   = 20 * time.Second
 	checkTimeout    = 4 * time.Second
 	dialTimeout     = 4 * time.Second
@@ -87,9 +92,24 @@ func readSettings(path string) settings {
 	return s
 }
 
+// lane is one kind of client traffic (Claude or Codex): whether the proxy can take it now, and
+// where its requests went.
+type lane struct {
+	name      string // "Claude" or "Codex"
+	login     string // the laptop's own login it falls back to
+	upstream  string // where direct requests go, in words
+	checked   bool
+	up        bool
+	reason    string
+	toProxy   int
+	toDirect  int
+	fallbacks int
+}
+
 type relay struct {
 	settingsPath string
-	directBase   string
+	directBase   string // Anthropic API, for Claude
+	codexBase    string // ChatGPT, for Codex
 	direct       *http.Transport
 	tailnet      *http.Transport
 	checkNow     chan struct{}
@@ -98,15 +118,25 @@ type relay struct {
 
 	mu              sync.Mutex
 	cfg             settings
-	up              bool
-	reason          string
+	claude          lane
+	codex           lane
 	checkedAt       time.Time
-	toProxy         int
-	toDirect        int
-	fallbacks       int
 	accounts        *proxyStatus
 	accountsProblem string
 	servedID        string
+}
+
+func newRelay(settingsPath string) *relay {
+	return &relay{
+		settingsPath: settingsPath,
+		directBase:   anthropicAPI,
+		codexBase:    chatgptAPI,
+		direct:       newTransport(true),
+		tailnet:      newTransport(false),
+		checkNow:     make(chan struct{}, 1),
+		claude:       lane{name: "Claude", login: "claude.ai", upstream: "Anthropic"},
+		codex:        lane{name: "Codex", login: "ChatGPT", upstream: "ChatGPT"},
+	}
 }
 
 func newTransport(useEnvProxy bool) *http.Transport {
@@ -124,75 +154,110 @@ func newTransport(useEnvProxy bool) *http.Transport {
 	return t
 }
 
-func (r *relay) snapshot() (settings, bool) {
+func (r *relay) snapshot(l *lane) (settings, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.cfg, r.up
+	return r.cfg, l.up
 }
 
-func (r *relay) setState(up bool, reason string) {
+// setLane records whether the proxy can take a lane's requests and logs a change. It reports a
+// change after the lane's first check, which is when a notification is due.
+func (r *relay) setLane(l *lane, up bool, reason string) bool {
 	r.mu.Lock()
-	first := r.checkedAt.IsZero()
-	changed := up != r.up || first
-	r.up = up
-	r.reason = reason
+	first := !l.checked
+	changed := first || up != l.up
+	l.checked, l.up, l.reason = true, up, reason
 	r.checkedAt = time.Now()
 	url := r.cfg.proxyURL
-	if !up {
+	if l == &r.claude && !up {
 		r.accounts, r.accountsProblem = nil, ""
 	}
 	r.mu.Unlock()
-	if !changed {
+	if changed {
+		if up {
+			log.Printf("proxy %s is up for %s: sending its requests through it", url, l.name)
+		} else {
+			log.Printf("proxy %s is down for %s (%s): sending its requests straight to %s", url, l.name, reason, l.upstream)
+		}
+	}
+	return changed && !first
+}
+
+// announce shows one notification for the lanes that changed: a single one when both moved
+// the same way, as they do when Tailscale goes off or comes back.
+func (r *relay) announce(claudeChanged, codexChanged bool) {
+	r.mu.Lock()
+	claude, codex := r.claude, r.codex
+	r.mu.Unlock()
+	if claudeChanged && codexChanged && claude.up == codex.up {
+		if claude.up {
+			r.notify("Claude and Codex: back on the proxy", "Requests go through the shared accounts again.")
+		} else {
+			r.notify("Claude and Codex: using this laptop's logins",
+				"The proxy is not reachable ("+claude.reason+"), so requests use your claude.ai and ChatGPT logins.")
+		}
 		return
 	}
-	if up {
-		log.Printf("proxy %s is up: sending messages through it", url)
-	} else {
-		log.Printf("proxy %s is down (%s): sending messages straight to Anthropic", url, reason)
-	}
-	if first {
-		return
-	}
-	if up {
-		r.notify("Claude: back on the proxy", "Requests go through the shared accounts again.")
-	} else {
-		r.notify("Claude: using this laptop's login", "The proxy is not reachable ("+reason+"), so requests use your claude.ai login.")
+	for _, l := range []struct {
+		changed bool
+		lane    lane
+	}{{claudeChanged, claude}, {codexChanged, codex}} {
+		if !l.changed {
+			continue
+		}
+		if l.lane.up {
+			r.notify(l.lane.name+": back on the proxy", "Requests go through the shared accounts again.")
+		} else {
+			r.notify(l.lane.name+": using this laptop's login",
+				"The proxy cannot take them ("+l.lane.reason+"), so requests use your "+l.lane.login+" login.")
+		}
 	}
 }
 
-// check asks the proxy for its model list. Healthy means it answers 200 and lists at least one
-// Claude model, which it only does while a Claude account is signed in.
-func (r *relay) check() {
-	cfg := readSettings(r.settingsPath)
-	r.mu.Lock()
-	r.cfg.proxyURL, r.cfg.proxyKey, r.cfg.notifyOff = cfg.proxyURL, cfg.proxyKey, cfg.notifyOff
-	r.mu.Unlock()
+// probe asks the proxy for its model list. It can take Claude requests when it answers 200 and
+// lists a Claude model, and Codex requests when it lists an OpenAI model; it lists those only
+// while an account of that kind is signed in. An empty reason means the proxy can take them.
+func (r *relay) probe(cfg settings) (claudeReason, codexReason string) {
 	if cfg.proxyURL == "" || cfg.proxyKey == "" {
-		r.setState(false, "CLIPROXY_URL or CLIPROXY_KEY missing in "+r.settingsPath)
-		return
+		why := "CLIPROXY_URL or CLIPROXY_KEY missing in " + r.settingsPath
+		return why, why
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cfg.proxyURL+"/v1/models", nil)
 	if err != nil {
-		r.setState(false, err.Error())
-		return
+		return err.Error(), err.Error()
 	}
 	req.Header.Set("x-api-key", cfg.proxyKey)
 	resp, err := r.tailnet.RoundTrip(req)
 	if err != nil {
-		r.setState(false, "unreachable")
-		return
+		return "unreachable", "unreachable"
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	switch {
-	case resp.StatusCode != http.StatusOK:
-		r.setState(false, fmt.Sprintf("answered %d", resp.StatusCode))
-	case !bytes.Contains(body, []byte(`"claude-`)):
-		r.setState(false, "no Claude account signed in")
-	default:
-		r.setState(true, "")
+	if resp.StatusCode != http.StatusOK {
+		why := fmt.Sprintf("answered %d", resp.StatusCode)
+		return why, why
+	}
+	if !bytes.Contains(body, []byte(`"claude-`)) {
+		claudeReason = "no Claude account signed in"
+	}
+	if !bytes.Contains(body, []byte(`"owned_by":"openai"`)) {
+		codexReason = "no Codex account signed in"
+	}
+	return claudeReason, codexReason
+}
+
+func (r *relay) check() {
+	cfg := readSettings(r.settingsPath)
+	r.mu.Lock()
+	r.cfg.proxyURL, r.cfg.proxyKey, r.cfg.notifyOff = cfg.proxyURL, cfg.proxyKey, cfg.notifyOff
+	r.mu.Unlock()
+	claudeReason, codexReason := r.probe(cfg)
+	claudeChanged := r.setLane(&r.claude, claudeReason == "", claudeReason)
+	codexChanged := r.setLane(&r.codex, codexReason == "", codexReason)
+	r.announce(claudeChanged, codexChanged)
+	if claudeReason == "" {
 		r.setAccounts(r.fetchAccounts(cfg))
 	}
 }
@@ -232,6 +297,7 @@ func (r *relay) send(in *http.Request, body []byte, base string, viaProxy bool, 
 	out.ContentLength = int64(len(body))
 	if viaProxy {
 		out.Header.Del("X-Api-Key")
+		out.Header.Del("Chatgpt-Account-Id")
 		out.Header.Set("Authorization", "Bearer "+key)
 		return r.tailnet.RoundTrip(out)
 	}
@@ -249,6 +315,9 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, in *http.Request) {
 	case in.Method == http.MethodGet && (in.URL.Path == "/" || in.URL.Path == "/relay"):
 		r.statusPage(w)
 		return
+	case strings.HasPrefix(in.URL.Path, codexPrefix) && isWebSocket(in.Header):
+		r.serveWebSocket(w, in)
+		return
 	}
 	body, err := io.ReadAll(io.LimitReader(in.Body, maxRequestBytes+1))
 	if err != nil {
@@ -260,12 +329,18 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, in *http.Request) {
 		return
 	}
 
-	cfg, up := r.snapshot()
-	if up && strings.HasPrefix(in.URL.Path, "/v1/messages") {
+	l, base, work := &r.claude, r.directBase, strings.HasPrefix(in.URL.Path, "/v1/messages")
+	if strings.HasPrefix(in.URL.Path, codexPrefix) {
+		l, base = &r.codex, r.codexBase
+		work = in.Method == http.MethodPost &&
+			(in.URL.Path == codexPrefix+"responses" || in.URL.Path == codexPrefix+"responses/compact")
+	}
+	cfg, up := r.snapshot(l)
+	if up && work {
 		resp, errProxy := r.send(in, body, cfg.proxyURL, true, cfg.proxyKey)
 		if errProxy == nil && resp.StatusCode != http.StatusBadGateway &&
 			resp.StatusCode != http.StatusServiceUnavailable && resp.StatusCode != http.StatusGatewayTimeout {
-			r.count(true, false)
+			r.count(l, true, false)
 			stream(w, resp)
 			return
 		}
@@ -277,36 +352,136 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, in *http.Request) {
 			reason = fmt.Sprintf("answered %d", resp.StatusCode)
 			_ = resp.Body.Close()
 		}
-		r.setState(false, reason)
+		if r.setLane(l, false, reason) {
+			r.announce(l == &r.claude, l == &r.codex)
+		}
 		select {
 		case r.checkNow <- struct{}{}:
 		default:
 		}
-		r.count(false, true)
+		r.count(l, false, true)
 	} else {
-		r.count(false, false)
+		r.count(l, false, false)
 	}
 
-	resp, err := r.send(in, body, r.directBase, false, "")
+	resp, err := r.send(in, body, base, false, "")
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
-			http.Error(w, "claude-relay: api.anthropic.com unreachable: "+err.Error(), http.StatusBadGateway)
+			http.Error(w, "claude-relay: "+base+" unreachable: "+err.Error(), http.StatusBadGateway)
 		}
 		return
 	}
 	stream(w, resp)
 }
 
-func (r *relay) count(proxy, fallback bool) {
+func isWebSocket(h http.Header) bool {
+	return strings.EqualFold(h.Get("Upgrade"), "websocket")
+}
+
+// serveWebSocket carries a Codex WebSocket (Codex's preferred way to run turns) to the proxy
+// while it can take Codex requests, otherwise to chatgpt.com, with the same fallback rules as
+// other requests. Once the upstream accepts, bytes are copied both ways until either side closes.
+func (r *relay) serveWebSocket(w http.ResponseWriter, in *http.Request) {
+	l := &r.codex
+	cfg, up := r.snapshot(l)
+	if up && in.URL.Path == codexPrefix+"responses" {
+		resp, errProxy := r.dialWebSocket(in, cfg.proxyURL, true, cfg.proxyKey)
+		if errProxy == nil && resp.StatusCode != http.StatusBadGateway &&
+			resp.StatusCode != http.StatusServiceUnavailable && resp.StatusCode != http.StatusGatewayTimeout {
+			r.count(l, true, false)
+			relayWebSocket(w, resp)
+			return
+		}
+		if errors.Is(errProxy, context.Canceled) {
+			return
+		}
+		reason := "unreachable"
+		if resp != nil {
+			reason = fmt.Sprintf("answered %d", resp.StatusCode)
+			_ = resp.Body.Close()
+		}
+		if r.setLane(l, false, reason) {
+			r.announce(false, true)
+		}
+		select {
+		case r.checkNow <- struct{}{}:
+		default:
+		}
+		r.count(l, false, true)
+	} else {
+		r.count(l, false, false)
+	}
+	resp, err := r.dialWebSocket(in, r.codexBase, false, "")
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			http.Error(w, "claude-relay: "+r.codexBase+" unreachable: "+err.Error(), http.StatusBadGateway)
+		}
+		return
+	}
+	relayWebSocket(w, resp)
+}
+
+func (r *relay) dialWebSocket(in *http.Request, base string, viaProxy bool, key string) (*http.Response, error) {
+	out, err := http.NewRequestWithContext(in.Context(), http.MethodGet, base+in.URL.RequestURI(), nil)
+	if err != nil {
+		return nil, err
+	}
+	copyHeaders(out.Header, in.Header)
+	out.Header.Set("Connection", "Upgrade")
+	out.Header.Set("Upgrade", in.Header.Get("Upgrade"))
+	if viaProxy {
+		out.Header.Del("X-Api-Key")
+		out.Header.Del("Chatgpt-Account-Id")
+		out.Header.Set("Authorization", "Bearer "+key)
+		return r.tailnet.RoundTrip(out)
+	}
+	return r.direct.RoundTrip(out)
+}
+
+// relayWebSocket answers the client with the upstream's reply. On 101 Switching Protocols it
+// takes over the client connection and copies bytes both ways; anything else is passed on as a
+// normal reply, so Codex sees the real error (and can fall back to HTTPS by itself).
+func relayWebSocket(w http.ResponseWriter, resp *http.Response) {
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		stream(w, resp)
+		return
+	}
+	upstream, ok := resp.Body.(io.ReadWriteCloser)
+	hijacker, okHijack := w.(http.Hijacker)
+	if !ok || !okHijack {
+		_ = resp.Body.Close()
+		http.Error(w, "claude-relay: cannot carry a WebSocket here", http.StatusBadGateway)
+		return
+	}
+	defer func() { _ = upstream.Close() }()
+	conn, client, err := hijacker.Hijack()
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Time{})
+	_, _ = client.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
+	_ = resp.Header.Write(client)
+	_, _ = client.WriteString("\r\n")
+	if client.Flush() != nil {
+		return
+	}
+	done := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(upstream, client.Reader); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(conn, upstream); done <- struct{}{} }()
+	<-done
+}
+
+func (r *relay) count(l *lane, proxy, fallback bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if proxy {
-		r.toProxy++
+		l.toProxy++
 		return
 	}
-	r.toDirect++
+	l.toDirect++
 	if fallback {
-		r.fallbacks++
+		l.fallbacks++
 	}
 }
 
@@ -338,7 +513,7 @@ func (r *relay) status(w http.ResponseWriter) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	mode := "proxy"
-	if !r.up {
+	if !r.claude.up {
 		mode = "direct (claude.ai login)"
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -349,11 +524,17 @@ func (r *relay) status(w http.ResponseWriter) {
 	if r.accountsProblem != "" {
 		fmt.Fprintf(w, "accounts: %s\n", r.accountsProblem)
 	}
-	if r.reason != "" {
-		fmt.Fprintf(w, "proxy problem: %s\n", r.reason)
+	if r.claude.reason != "" {
+		fmt.Fprintf(w, "proxy problem: %s\n", r.claude.reason)
 	}
 	fmt.Fprintf(w, "last check: %s\nrequests: %d via proxy, %d direct (%d of them fallbacks)\n",
-		r.checkedAt.Format(time.DateTime), r.toProxy, r.toDirect, r.fallbacks)
+		r.checkedAt.Format(time.DateTime), r.claude.toProxy, r.claude.toDirect, r.claude.fallbacks)
+	codexMode := "proxy"
+	if !r.codex.up {
+		codexMode = "direct (ChatGPT login): " + r.codex.reason
+	}
+	fmt.Fprintf(w, "codex turns go to: %s\ncodex requests: %d via proxy, %d direct (%d of them fallbacks)\n",
+		codexMode, r.codex.toProxy, r.codex.toDirect, r.codex.fallbacks)
 }
 
 func openLog() {
@@ -384,14 +565,8 @@ func main() {
 		openLog()
 	}
 
-	r := &relay{
-		settingsPath: *settingsPath,
-		directBase:   anthropicAPI,
-		direct:       newTransport(true),
-		tailnet:      newTransport(false),
-		checkNow:     make(chan struct{}, 1),
-		notifier:     desktopNotify,
-	}
+	r := newRelay(*settingsPath)
+	r.notifier = desktopNotify
 	r.cfg = readSettings(*settingsPath)
 	listen := r.cfg.listen
 	ln, err := net.Listen("tcp", listen)
