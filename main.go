@@ -124,6 +124,7 @@ type relay struct {
 	accounts        *proxyStatus
 	accountsProblem string
 	servedID        string
+	codexDirectOpen int // Codex WebSockets now open straight to ChatGPT
 }
 
 func newRelay(settingsPath string) *relay {
@@ -418,6 +419,10 @@ func (r *relay) serveWebSocket(w http.ResponseWriter, in *http.Request) {
 		}
 		return
 	}
+	if in.URL.Path == codexPrefix+"responses" {
+		r.carryDirect(w, resp)
+		return
+	}
 	relayWebSocket(w, resp)
 }
 
@@ -435,6 +440,8 @@ func (r *relay) dialWebSocket(in *http.Request, base string, viaProxy bool, key 
 		out.Header.Set("Authorization", "Bearer "+key)
 		return r.tailnet.RoundTrip(out)
 	}
+	// Without compression the relay can see where a reply ends (see codex_return.go).
+	out.Header.Del("Sec-WebSocket-Extensions")
 	return r.direct.RoundTrip(out)
 }
 
@@ -442,34 +449,47 @@ func (r *relay) dialWebSocket(in *http.Request, base string, viaProxy bool, key 
 // takes over the client connection and copies bytes both ways; anything else is passed on as a
 // normal reply, so Codex sees the real error (and can fall back to HTTPS by itself).
 func relayWebSocket(w http.ResponseWriter, resp *http.Response) {
-	if resp.StatusCode != http.StatusSwitchingProtocols {
-		stream(w, resp)
-		return
-	}
-	upstream, ok := resp.Body.(io.ReadWriteCloser)
-	hijacker, okHijack := w.(http.Hijacker)
-	if !ok || !okHijack {
-		_ = resp.Body.Close()
-		http.Error(w, "claude-relay: cannot carry a WebSocket here", http.StatusBadGateway)
+	conn, client, upstream, ok := switchProtocols(w, resp)
+	if !ok {
 		return
 	}
 	defer func() { _ = upstream.Close() }()
-	conn, client, err := hijacker.Hijack()
-	if err != nil {
-		return
-	}
 	defer func() { _ = conn.Close() }()
-	_ = conn.SetDeadline(time.Time{})
-	_, _ = client.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
-	_ = resp.Header.Write(client)
-	_, _ = client.WriteString("\r\n")
-	if client.Flush() != nil {
-		return
-	}
 	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(upstream, client.Reader); done <- struct{}{} }()
+	go func() { _, _ = io.Copy(upstream, client); done <- struct{}{} }()
 	go func() { _, _ = io.Copy(conn, upstream); done <- struct{}{} }()
 	<-done
+}
+
+// switchProtocols passes the upstream's reply on and, when it is a 101, takes over the client
+// connection. The caller closes conn and upstream when ok; otherwise the reply is complete.
+func switchProtocols(w http.ResponseWriter, resp *http.Response) (conn net.Conn, client io.Reader, upstream io.ReadWriteCloser, ok bool) {
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		stream(w, resp)
+		return nil, nil, nil, false
+	}
+	upstream, okBody := resp.Body.(io.ReadWriteCloser)
+	hijacker, okHijack := w.(http.Hijacker)
+	if !okBody || !okHijack {
+		_ = resp.Body.Close()
+		http.Error(w, "claude-relay: cannot carry a WebSocket here", http.StatusBadGateway)
+		return nil, nil, nil, false
+	}
+	conn, rw, err := hijacker.Hijack()
+	if err != nil {
+		_ = upstream.Close()
+		return nil, nil, nil, false
+	}
+	_ = conn.SetDeadline(time.Time{})
+	_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\n")
+	_ = resp.Header.Write(rw)
+	_, _ = rw.WriteString("\r\n")
+	if rw.Flush() != nil {
+		_ = conn.Close()
+		_ = upstream.Close()
+		return nil, nil, nil, false
+	}
+	return conn, rw.Reader, upstream, true
 }
 
 func (r *relay) count(l *lane, proxy, fallback bool) {
@@ -535,6 +555,9 @@ func (r *relay) status(w http.ResponseWriter) {
 	}
 	fmt.Fprintf(w, "codex turns go to: %s\ncodex requests: %d via proxy, %d direct (%d of them fallbacks)\n",
 		codexMode, r.codex.toProxy, r.codex.toDirect, r.codex.fallbacks)
+	if r.codexDirectOpen > 0 {
+		fmt.Fprintf(w, "codex sessions connected straight to ChatGPT: %d\n", r.codexDirectOpen)
+	}
 }
 
 func openLog() {

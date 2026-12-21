@@ -36,6 +36,11 @@ The relay checks the proxy every 20 seconds, and also switches at once if a requ
 proxy fails, so a running session moves over by itself, without a restart. When the proxy comes
 back, the next check moves traffic back to it.
 
+Codex keeps one connection open for a whole session. If it was opened while the proxy was away, the
+relay closes it as soon as the proxy is back and Codex is between replies, never in the middle of
+one, and Codex reconnects through the proxy. Until then the status page says that a session is
+still connected straight to ChatGPT.
+
 ## Install on Windows (no admin needed)
 
 On the laptop, in PowerShell:
@@ -115,6 +120,6 @@ Run `uninstall-relay.ps1` from the same release. It removes the relay, the login
 ## Build
 
 ```sh
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.3.0" -o claude-relay-windows-amd64.exe .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.4.0" -o claude-relay-windows-amd64.exe .
 go test ./...
 ```

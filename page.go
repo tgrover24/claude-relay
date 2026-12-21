@@ -94,7 +94,10 @@ function showCodex(c, pc) {
   const mode = document.getElementById('codex-mode');
   mode.className = 'chip ' + (viaProxy ? 'proxy' : 'direct'); mode.textContent = viaProxy ? 'via the proxy' : 'direct, ChatGPT login';
   const problem = document.getElementById('codex-problem');
-  problem.hidden = viaProxy || !c.problem; problem.textContent = c.problem ? 'Proxy: ' + c.problem : '';
+  const open = c.direct_open || 0;
+  const text = !viaProxy ? (c.problem ? 'Proxy: ' + c.problem : '')
+    : open ? open + (open === 1 ? ' Codex session is' : ' Codex sessions are') + ' still connected straight to ChatGPT, and will return to the proxy after the current reply.' : '';
+  problem.hidden = !text; problem.textContent = text;
   document.getElementById('codex-when').textContent = served ? 'Last request: ' + (served.model || 'Codex') + ', ' + fmtTime(served.at)
     : viaProxy && accounts.length ? 'Usage shows after the first Codex request through the proxy.' : '';
   const cards = document.getElementById('codex-cards'); cards.replaceChildren();

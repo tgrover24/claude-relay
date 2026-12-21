@@ -182,6 +182,8 @@ type codexJSON struct {
 	ViaProxy  int    `json:"via_proxy"`
 	Direct    int    `json:"direct"`
 	Fallbacks int    `json:"fallbacks"`
+	// DirectOpen counts the sessions now connected straight to ChatGPT.
+	DirectOpen int `json:"direct_open"`
 }
 
 func (r *relay) statusSnapshot() statusJSON {
@@ -193,7 +195,7 @@ func (r *relay) statusSnapshot() statusJSON {
 		ViaProxy: r.claude.toProxy, Direct: r.claude.toDirect, Fallbacks: r.claude.fallbacks,
 		AccountsProblem: r.accountsProblem, Accounts: r.accounts,
 		Codex: codexJSON{Mode: "proxy", Problem: r.codex.reason,
-			ViaProxy: r.codex.toProxy, Direct: r.codex.toDirect, Fallbacks: r.codex.fallbacks},
+			ViaProxy: r.codex.toProxy, Direct: r.codex.toDirect, Fallbacks: r.codex.fallbacks, DirectOpen: r.codexDirectOpen},
 	}
 	if !r.claude.up {
 		out.Mode = "direct"
