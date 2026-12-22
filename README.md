@@ -18,6 +18,7 @@ its claude.ai login, and for every request the relay decides:
 | Proxy reachable, with a Claude account signed in | Your proxy, with the proxy key in place of your login |
 | Proxy unreachable (Tailscale blocked or off, proxy down, laptop at home asleep) | Straight to Anthropic, unchanged, on this laptop's own claude.ai login |
 | Proxy reachable but all its accounts at their limits | The proxy's limit error is passed on (no fallback) |
+| Proxy switched off on the status page | Straight to Anthropic, on this laptop's own claude.ai login |
 | Anything that is not a message (account and other endpoints) | Straight to Anthropic |
 
 Codex works the same way. `~/.codex/config.toml` sets
@@ -26,7 +27,7 @@ Codex works the same way. `~/.codex/config.toml` sets
 | Codex situation | Where the request goes |
 |---|---|
 | Proxy reachable, with a Codex (ChatGPT) account signed in | Codex turns (`/responses`, also over WebSocket) go to your proxy, with the proxy key in place of your login |
-| Proxy unreachable, or no Codex account on it | Straight to chatgpt.com, unchanged, on this laptop's own ChatGPT login |
+| Proxy unreachable or switched off, or no Codex account on it | Straight to chatgpt.com, unchanged, on this laptop's own ChatGPT login |
 | Anything else (model list, account) | Straight to chatgpt.com |
 
 Claude and Codex are checked separately: a proxy with only Claude accounts sends Codex straight
@@ -97,6 +98,16 @@ http://127.0.0.1:8318/relay/status gives the same in plain text. The log is
 `%LOCALAPPDATA%\claude-relay\relay.log` (switches between proxy and direct, account changes, and
 errors).
 
+## Turn the proxy off for a while
+
+The **Use the proxy** switch at the top of that page sends everything straight to Anthropic and
+ChatGPT, on this laptop's own logins, until you turn it on again. It applies to Claude and Codex on
+this laptop only, takes effect at once and needs no restart; open Codex sessions move over between
+replies. The laptop must be signed in to the accounts it then uses (see the install section).
+
+The switch is kept as `RELAY_PROXY=off` in `~/.cliproxy`, so it stays off through restarts and
+updates. Do not stop the relay itself instead: Claude Code and Codex cannot connect without it.
+
 ## Uninstall
 
 Run `uninstall-relay.ps1` from the same release. It removes the relay, the login entry and the
@@ -120,6 +131,6 @@ Run `uninstall-relay.ps1` from the same release. It removes the relay, the login
 ## Build
 
 ```sh
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.4.0" -o claude-relay-windows-amd64.exe .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.5.0" -o claude-relay-windows-amd64.exe .
 go test ./...
 ```

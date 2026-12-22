@@ -100,6 +100,8 @@ func (r *relay) fetchAccounts(cfg settings) (*proxyStatus, string) {
 // inUse describes what is answering Claude Code right now, in plain words.
 func (r *relay) inUseLocked() string {
 	switch {
+	case r.cfg.proxyOff:
+		return "this laptop's claude.ai login"
 	case !r.claude.up:
 		return "this laptop's claude.ai login (proxy not reachable)"
 	case r.accounts == nil:
@@ -161,6 +163,7 @@ func (r *relay) notify(title, body string) {
 type statusJSON struct {
 	Version         string       `json:"version"`
 	Mode            string       `json:"mode"`
+	ProxyOff        bool         `json:"proxy_off"` // by the switch on the page
 	InUse           string       `json:"in_use"`
 	Proxy           string       `json:"proxy"`
 	ProxyProblem    string       `json:"proxy_problem,omitempty"`
@@ -184,18 +187,20 @@ type codexJSON struct {
 	Fallbacks int    `json:"fallbacks"`
 	// DirectOpen counts the sessions now connected straight to ChatGPT.
 	DirectOpen int `json:"direct_open"`
+	// ProxyOpen counts the sessions now connected through the proxy.
+	ProxyOpen int `json:"proxy_open"`
 }
 
 func (r *relay) statusSnapshot() statusJSON {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	out := statusJSON{
-		Version: version, Mode: "proxy", InUse: r.inUseLocked(), Proxy: r.cfg.proxyURL,
+		Version: version, Mode: "proxy", ProxyOff: r.cfg.proxyOff, InUse: r.inUseLocked(), Proxy: r.cfg.proxyURL,
 		ProxyProblem: r.claude.reason, CheckedAt: r.checkedAt,
 		ViaProxy: r.claude.toProxy, Direct: r.claude.toDirect, Fallbacks: r.claude.fallbacks,
 		AccountsProblem: r.accountsProblem, Accounts: r.accounts,
 		Codex: codexJSON{Mode: "proxy", Problem: r.codex.reason,
-			ViaProxy: r.codex.toProxy, Direct: r.codex.toDirect, Fallbacks: r.codex.fallbacks, DirectOpen: r.codexDirectOpen},
+			ViaProxy: r.codex.toProxy, Direct: r.codex.toDirect, Fallbacks: r.codex.fallbacks, DirectOpen: r.codexDirectOpen, ProxyOpen: r.codexProxyOpen},
 	}
 	if !r.claude.up {
 		out.Mode = "direct"
@@ -223,6 +228,10 @@ func (r *relay) statusJSON(w http.ResponseWriter) {
 		default:
 		}
 	}
+	r.writeStatus(w)
+}
+
+func (r *relay) writeStatus(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(r.statusSnapshot())

@@ -13,8 +13,9 @@
 //     chatgpt.com, unchanged, so it runs on this laptop's own claude.ai or ChatGPT login.
 //   - Everything else (account, model list and other endpoints) always goes straight there.
 //
-// Settings are read from ~/.cliproxy (CLIPROXY_URL, CLIPROXY_KEY, optional RELAY_LISTEN and
-// RELAY_NOTIFY=off) and re-read on every health check, so edits apply without a restart.
+// Settings are read from ~/.cliproxy (CLIPROXY_URL, CLIPROXY_KEY, optional RELAY_LISTEN,
+// RELAY_NOTIFY=off and RELAY_PROXY=off) and re-read on every health check, so edits apply
+// without a restart. The switch on the status page sets RELAY_PROXY (see switch.go).
 //
 // http://127.0.0.1:8318/ shows which Claude account is answering (see accounts.go).
 package main
@@ -56,6 +57,7 @@ type settings struct {
 	proxyKey  string
 	listen    string
 	notifyOff bool
+	proxyOff  bool // everything goes direct, even when the proxy is up
 }
 
 func readSettings(path string) settings {
@@ -86,10 +88,16 @@ func readSettings(path string) settings {
 				s.listen = value
 			}
 		case "RELAY_NOTIFY":
-			s.notifyOff = strings.EqualFold(value, "off") || value == "0" || strings.EqualFold(value, "false")
+			s.notifyOff = isOff(value)
+		case "RELAY_PROXY":
+			s.proxyOff = isOff(value)
 		}
 	}
 	return s
+}
+
+func isOff(value string) bool {
+	return strings.EqualFold(value, "off") || value == "0" || strings.EqualFold(value, "false")
 }
 
 // lane is one kind of client traffic (Claude or Codex): whether the proxy can take it now, and
@@ -116,6 +124,8 @@ type relay struct {
 	// notifier shows a desktop notification; nil shows none.
 	notifier func(title, body string)
 
+	checkMu sync.Mutex // held for a whole check, and while the settings file is written; taken before mu
+
 	mu              sync.Mutex
 	cfg             settings
 	claude          lane
@@ -125,6 +135,7 @@ type relay struct {
 	accountsProblem string
 	servedID        string
 	codexDirectOpen int // Codex WebSockets now open straight to ChatGPT
+	codexProxyOpen  int // and through the proxy
 }
 
 func newRelay(settingsPath string) *relay {
@@ -177,6 +188,8 @@ func (r *relay) setLane(l *lane, up bool, reason string) bool {
 	if changed {
 		if up {
 			log.Printf("proxy %s is up for %s: sending its requests through it", url, l.name)
+		} else if reason == switchedOff {
+			log.Printf("the proxy is switched off for %s: sending its requests straight to %s", l.name, l.upstream)
 		} else {
 			log.Printf("proxy %s is down for %s (%s): sending its requests straight to %s", url, l.name, reason, l.upstream)
 		}
@@ -219,6 +232,9 @@ func (r *relay) announce(claudeChanged, codexChanged bool) {
 // lists a Claude model, and Codex requests when it lists an OpenAI model; it lists those only
 // while an account of that kind is signed in. An empty reason means the proxy can take them.
 func (r *relay) probe(cfg settings) (claudeReason, codexReason string) {
+	if cfg.proxyOff {
+		return switchedOff, switchedOff
+	}
 	if cfg.proxyURL == "" || cfg.proxyKey == "" {
 		why := "CLIPROXY_URL or CLIPROXY_KEY missing in " + r.settingsPath
 		return why, why
@@ -250,14 +266,19 @@ func (r *relay) probe(cfg settings) (claudeReason, codexReason string) {
 }
 
 func (r *relay) check() {
+	r.checkMu.Lock()
+	defer r.checkMu.Unlock()
 	cfg := readSettings(r.settingsPath)
 	r.mu.Lock()
-	r.cfg.proxyURL, r.cfg.proxyKey, r.cfg.notifyOff = cfg.proxyURL, cfg.proxyKey, cfg.notifyOff
+	switched := r.cfg.proxyOff != cfg.proxyOff
+	r.cfg.proxyURL, r.cfg.proxyKey, r.cfg.notifyOff, r.cfg.proxyOff = cfg.proxyURL, cfg.proxyKey, cfg.notifyOff, cfg.proxyOff
 	r.mu.Unlock()
 	claudeReason, codexReason := r.probe(cfg)
 	claudeChanged := r.setLane(&r.claude, claudeReason == "", claudeReason)
 	codexChanged := r.setLane(&r.codex, codexReason == "", codexReason)
-	r.announce(claudeChanged, codexChanged)
+	if !switched { // whoever used the switch knows
+		r.announce(claudeChanged, codexChanged)
+	}
 	if claudeReason == "" || codexReason == "" {
 		r.setAccounts(r.fetchAccounts(cfg))
 	}
@@ -312,6 +333,9 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, in *http.Request) {
 		return
 	case in.URL.Path == "/relay/status.json":
 		r.statusJSON(w)
+		return
+	case in.URL.Path == "/relay/proxy":
+		r.proxySwitch(w, in)
 		return
 	case in.Method == http.MethodGet && (in.URL.Path == "/" || in.URL.Path == "/relay"):
 		r.statusPage(w)
@@ -390,7 +414,7 @@ func (r *relay) serveWebSocket(w http.ResponseWriter, in *http.Request) {
 		if errProxy == nil && resp.StatusCode != http.StatusBadGateway &&
 			resp.StatusCode != http.StatusServiceUnavailable && resp.StatusCode != http.StatusGatewayTimeout {
 			r.count(l, true, false)
-			relayWebSocket(w, resp)
+			r.carryCodex(w, resp, true)
 			return
 		}
 		if errors.Is(errProxy, context.Canceled) {
@@ -420,7 +444,7 @@ func (r *relay) serveWebSocket(w http.ResponseWriter, in *http.Request) {
 		return
 	}
 	if in.URL.Path == codexPrefix+"responses" {
-		r.carryDirect(w, resp)
+		r.carryCodex(w, resp, false)
 		return
 	}
 	relayWebSocket(w, resp)
@@ -434,14 +458,14 @@ func (r *relay) dialWebSocket(in *http.Request, base string, viaProxy bool, key 
 	copyHeaders(out.Header, in.Header)
 	out.Header.Set("Connection", "Upgrade")
 	out.Header.Set("Upgrade", in.Header.Get("Upgrade"))
+	// Without compression the relay can see where a reply ends (see codex_return.go).
+	out.Header.Del("Sec-WebSocket-Extensions")
 	if viaProxy {
 		out.Header.Del("X-Api-Key")
 		out.Header.Del("Chatgpt-Account-Id")
 		out.Header.Set("Authorization", "Bearer "+key)
 		return r.tailnet.RoundTrip(out)
 	}
-	// Without compression the relay can see where a reply ends (see codex_return.go).
-	out.Header.Del("Sec-WebSocket-Extensions")
 	return r.direct.RoundTrip(out)
 }
 
@@ -557,6 +581,9 @@ func (r *relay) status(w http.ResponseWriter) {
 		codexMode, r.codex.toProxy, r.codex.toDirect, r.codex.fallbacks)
 	if r.codexDirectOpen > 0 {
 		fmt.Fprintf(w, "codex sessions connected straight to ChatGPT: %d\n", r.codexDirectOpen)
+	}
+	if r.cfg.proxyOff && r.codexProxyOpen > 0 {
+		fmt.Fprintf(w, "codex sessions still connected through the proxy: %d\n", r.codexProxyOpen)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 // while the proxy was away would stay on the laptop's own login long after the proxy is back.
 // So the relay follows the messages on such a direct connection, and closes it once the proxy
 // can take Codex again and no reply is under way. Codex then reconnects, through the proxy.
+// It does the same the other way round when the proxy is switched off on the status page.
 
 const (
 	returnCheckInterval = time.Second
@@ -149,8 +150,8 @@ func messageType(message []byte) string {
 	return m.Type
 }
 
-// directSession is one Codex WebSocket that goes straight to ChatGPT.
-type directSession struct {
+// codexSession is one Codex WebSocket, straight to ChatGPT or through the proxy.
+type codexSession struct {
 	client   net.Conn
 	upstream io.ReadWriteCloser
 
@@ -165,7 +166,7 @@ type directSession struct {
 
 // clientBytes notes bytes from Codex before they are sent on. It reports false when the
 // connection is being closed: they must not be sent on, and Codex sends them again.
-func (s *directSession) clientBytes(data []byte) bool {
+func (s *codexSession) clientBytes(data []byte) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closing {
@@ -180,8 +181,8 @@ func (s *directSession) clientBytes(data []byte) bool {
 	return true
 }
 
-// serverBytes passes bytes from ChatGPT to Codex, then notes whether a reply finished.
-func (s *directSession) serverBytes(data []byte) (finished, ok bool) {
+// serverBytes passes bytes from the upstream to Codex, then notes whether a reply finished.
+func (s *codexSession) serverBytes(data []byte) (finished, ok bool) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	s.mu.Lock()
@@ -205,7 +206,7 @@ func (s *directSession) serverBytes(data []byte) (finished, ok bool) {
 }
 
 // closeIfIdle tells Codex the connection is going away, unless a request or reply is under way.
-func (s *directSession) closeIfIdle() bool {
+func (s *codexSession) closeIfIdle() bool {
 	if !s.writeMu.TryLock() {
 		return false // a reply is being written
 	}
@@ -225,9 +226,9 @@ func (s *directSession) closeIfIdle() bool {
 	return true
 }
 
-// carryDirect relays a Codex WebSocket that goes straight to ChatGPT, and ends it when Codex
-// can go back to the proxy.
-func (r *relay) carryDirect(w http.ResponseWriter, resp *http.Response) {
+// carryCodex relays a Codex WebSocket, and ends it when Codex should take the other route: a
+// direct one once the proxy can take Codex, one through the proxy once that is switched off.
+func (r *relay) carryCodex(w http.ResponseWriter, resp *http.Response, viaProxy bool) {
 	if resp.StatusCode != http.StatusSwitchingProtocols || resp.Header.Get("Sec-WebSocket-Extensions") != "" {
 		relayWebSocket(w, resp)
 		return
@@ -238,10 +239,10 @@ func (r *relay) carryDirect(w http.ResponseWriter, resp *http.Response) {
 	}
 	defer func() { _ = upstream.Close() }()
 	defer func() { _ = conn.Close() }()
-	r.addDirectSession(1)
-	defer r.addDirectSession(-1)
+	r.addSession(viaProxy, 1)
+	defer r.addSession(viaProxy, -1)
 
-	s := &directSession{client: conn, upstream: upstream}
+	s := &codexSession{client: conn, upstream: upstream}
 	finished := make(chan struct{}, 1)
 	clientDone, serverDone := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -294,16 +295,29 @@ func (r *relay) carryDirect(w http.ResponseWriter, resp *http.Response) {
 		case <-finished:
 		case <-ticker.C:
 		}
-		if _, up := r.snapshot(&r.codex); up && s.closeIfIdle() {
-			log.Printf("closed a Codex connection to ChatGPT between replies, so Codex reconnects through the proxy")
+		cfg, up := r.snapshot(&r.codex)
+		move := up
+		if viaProxy {
+			move = cfg.proxyOff
+		}
+		if move && s.closeIfIdle() {
+			if viaProxy {
+				log.Printf("closed a Codex connection to the proxy between replies, so Codex reconnects straight to ChatGPT")
+			} else {
+				log.Printf("closed a Codex connection to ChatGPT between replies, so Codex reconnects through the proxy")
+			}
 			<-clientDone // at most closeLinger
 			return
 		}
 	}
 }
 
-func (r *relay) addDirectSession(n int) {
+func (r *relay) addSession(viaProxy bool, n int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if viaProxy {
+		r.codexProxyOpen += n
+		return
+	}
 	r.codexDirectOpen += n
 }

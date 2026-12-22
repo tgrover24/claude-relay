@@ -39,12 +39,26 @@ h2 { font-size: 22px; margin: 0 0 6px; word-break: break-all; }
 .bar { height:8px; border-radius:4px; background:var(--bar); overflow:hidden; }
 .fill { height:100%; background:var(--accent); border-radius:4px; }
 .fill.high { background:var(--warn); }
+.switch { display:flex; align-items:center; gap:14px; margin-bottom:26px; padding:14px 18px; background:var(--card);
+  border:1px solid var(--line); border-radius:12px; }
+.switch-text { flex:1; }
+.switch-text div { color:var(--muted); font-size:13px; }
+.toggle { flex-shrink:0; width:46px; height:26px; padding:3px; border:0; border-radius:999px; background:var(--muted); cursor:pointer; }
+.toggle::before { content:""; display:block; width:20px; height:20px; border-radius:50%; background:#fff; transition:transform .15s; }
+.toggle[aria-checked="true"] { background:var(--accent); }
+.toggle[aria-checked="true"]::before { transform:translateX(20px); }
+.toggle:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.toggle:disabled { opacity:.5; cursor:default; }
 footer { margin-top:26px; color:var(--muted); font-size:13px; }
 footer div { margin-top:2px; word-break: break-all; }
 </style>
 </head>
 <body>
 <main>
+  <div class="switch">
+    <div class="switch-text"><b id="switch-label">Use the proxy</b><div id="switch-note">&hellip;</div></div>
+    <button id="switch" class="toggle" type="button" role="switch" aria-labelledby="switch-label" aria-describedby="switch-note" disabled></button>
+  </div>
   <p class="eyebrow">Claude is answering with</p>
   <h1 id="inuse">…</h1>
   <span id="mode" class="chip"></span>
@@ -84,7 +98,7 @@ function accountCard(acc, inUse, next) {
   card.append(windowRow('Weekly', acc.weekly, 'not known yet'));
   return card;
 }
-function showCodex(c, pc) {
+function showCodex(c, pc, proxyOff) {
   const viaProxy = c.mode === 'proxy';
   const served = viaProxy && pc && pc.last_served ? pc.last_served : null;
   const accounts = (viaProxy && pc && pc.accounts) || [];
@@ -95,7 +109,9 @@ function showCodex(c, pc) {
   mode.className = 'chip ' + (viaProxy ? 'proxy' : 'direct'); mode.textContent = viaProxy ? 'via the proxy' : 'direct, ChatGPT login';
   const problem = document.getElementById('codex-problem');
   const open = c.direct_open || 0;
-  const text = !viaProxy ? (c.problem ? 'Proxy: ' + c.problem : '')
+  const stuck = c.proxy_open || 0;
+  const text = proxyOff ? (stuck ? stuck + (stuck === 1 ? ' Codex session is' : ' Codex sessions are') + ' still connected through the proxy, and will move to ChatGPT after the current reply.' : '')
+    : !viaProxy ? (c.problem ? 'Proxy: ' + c.problem : '')
     : open ? open + (open === 1 ? ' Codex session is' : ' Codex sessions are') + ' still connected straight to ChatGPT, and will return to the proxy after the current reply.' : '';
   problem.hidden = !text; problem.textContent = text;
   document.getElementById('codex-when').textContent = served ? 'Last request: ' + (served.model || 'Codex') + ', ' + fmtTime(served.at)
@@ -103,16 +119,41 @@ function showCodex(c, pc) {
   const cards = document.getElementById('codex-cards'); cards.replaceChildren();
   for (const acc of accounts) cards.append(accountCard(acc, served && acc.id === served.id, false));
 }
+let switching = false;
+const toggle = document.getElementById('switch');
+function showSwitch(s) {
+  toggle.disabled = false; toggle.setAttribute('aria-checked', String(!s.proxy_off));
+  document.getElementById('switch-note').textContent = s.proxy_off
+    ? 'Off: Claude and Codex use this laptop\'s own logins, straight to Anthropic and ChatGPT.'
+    : 'On: Claude and Codex use the shared accounts, and this laptop\'s own logins if the proxy is down.';
+}
+toggle.addEventListener('click', async () => {
+  const on = toggle.getAttribute('aria-checked') !== 'true';
+  switching = true; toggle.disabled = true;
+  const note = document.getElementById('switch-note'); note.textContent = on ? 'Turning on\u2026' : 'Turning off\u2026';
+  let s, problem = 'the relay is not responding';
+  try {
+    const answer = await fetch('/relay/proxy', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({on})});
+    if (answer.ok) s = await answer.json(); else problem = await answer.text();
+  } catch (e) { /* problem says it */ }
+  switching = false; toggle.disabled = false;
+  if (s) show(s); else note.textContent = 'Not changed: ' + problem;
+});
 async function refresh() {
+  if (switching) return;
   let s;
   try { s = await (await fetch('/relay/status.json', {cache: 'no-store'})).json(); }
   catch (e) { document.getElementById('inuse').textContent = 'relay not responding'; return; }
+  if (!switching) show(s); // a status asked for before the switch was used is out of date
+}
+function show(s) {
+  showSwitch(s);
   document.title = 'Claude: ' + s.in_use;
   document.getElementById('inuse').textContent = s.in_use;
   const mode = document.getElementById('mode');
   mode.className = 'chip ' + s.mode; mode.textContent = s.mode === 'proxy' ? 'via the proxy' : 'direct, claude.ai login';
   const problem = document.getElementById('problem');
-  const text = s.mode === 'direct' ? (s.proxy_problem ? 'Proxy: ' + s.proxy_problem : '') : (s.accounts_problem || '');
+  const text = s.proxy_off ? '' : s.mode === 'direct' ? (s.proxy_problem ? 'Proxy: ' + s.proxy_problem : '') : (s.accounts_problem || '');
   problem.hidden = !text; problem.textContent = text;
   const a = s.accounts;
   document.getElementById('next').textContent = a && a.next ? 'Next request goes to ' + s.next_label + ': ' + a.next_reason + '.' : '';
@@ -120,7 +161,7 @@ async function refresh() {
   const served = a && a.last_served ? a.last_served.id : '';
   for (const acc of (a && a.accounts) || []) cards.append(accountCard(acc, s.mode === 'proxy' && acc.id === served, acc.id === (a.next || '')));
   const c = s.codex || {};
-  showCodex(c, a && a.codex);
+  showCodex(c, a && a.codex, s.proxy_off);
   const foot = document.getElementById('foot'); foot.replaceChildren();
   if (a && a.last_served) foot.append(el('div', null, 'Last Claude request: ' + s.served_label + ', ' + (a.last_served.model || 'Claude') + ', ' + fmtTime(a.last_served.at)));
   foot.append(el('div', null, 'Claude requests since the relay started: ' + s.via_proxy + ' via proxy, ' + s.direct + ' direct (' + s.fallbacks + ' fallbacks)'));
