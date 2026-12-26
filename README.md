@@ -57,7 +57,8 @@ machine running the proxy), unless they are already in `~/.cliproxy`. It then:
 
 1. saves them in `~/.cliproxy`, readable only by you;
 2. installs `claude-relay.exe` in `%LOCALAPPDATA%\Programs\claude-relay`;
-3. sets it to start at every login and starts it now;
+3. sets it to start at every login, puts a **Claude relay** shortcut on the desktop and in the Start
+   menu, and starts it now, with its icon by the clock;
 4. sets `ANTHROPIC_BASE_URL` to `http://127.0.0.1:8318` in `~/.claude/settings.json` (a copy of
    the old file is kept as `settings.json.before-relay`) and removes any `ANTHROPIC_AUTH_TOKEN`
    or `ANTHROPIC_API_KEY` there;
@@ -65,12 +66,28 @@ machine running the proxy), unless they are already in `~/.cliproxy`. It then:
    (a copy is kept as `config.toml.before-relay`). If that file picks another `model_provider`,
    the installer warns that Codex will skip the relay.
 
-Then restart T3 Code (or start a new thread). Run the same commands again to update.
+Then restart T3 Code (or start a new thread). To update later, use the icon's menu
+(below) or run the same commands again.
 
 For the fallbacks to work, the laptop must be signed in to Claude Code with a claude.ai account
 (`claude auth status` shows `"authMethod": "claude.ai"`; T3 Code signs you in the same way) and,
 to use Codex, to Codex with a ChatGPT account (run `codex login` once). T3 Code lists Codex
 models only when the Codex CLI is installed (`npm install -g @openai/codex`).
+
+## Start, stop and update
+
+The relay has an icon by the clock. Windows may put it under the **^** arrow; drag it onto the
+taskbar to keep it in view. It is a green arrow while everything goes through the proxy, an orange
+arrow while Claude or Codex goes direct, and a grey cross while the relay is stopped. Hover for the
+state in words.
+
+Click it to open the status page, turn **Use the proxy** on or off, stop, start or restart the
+relay, or update it. While the relay is stopped, Claude Code and Codex cannot connect at all; to go
+direct, untick **Use the proxy** instead. If the relay ends by itself, the icon starts it again. A
+relay you stopped stays stopped until you start it or sign in to Windows again.
+
+**Hide this icon** leaves the relay running. The **Claude relay** shortcut brings the icon back; it
+also starts a stopped relay, and opens the status page when the relay already runs.
 
 ## See which account is answering
 
@@ -110,14 +127,13 @@ updates. Do not stop the relay itself instead: Claude Code and Codex cannot conn
 
 ## Uninstall
 
-Run `uninstall-relay.ps1` from the same release. It removes the relay, the login entry and the
+Run `uninstall-relay.ps1` from the same release. It removes the relay, its shortcuts, the login entry and the
 `ANTHROPIC_BASE_URL` and `openai_base_url` settings, and keeps `~/.cliproxy`.
 
 ## Limits
 
 - If the relay itself is not running, Claude Code and Codex cannot connect at all. It starts at every
-  login; if it ever stops, run `%LOCALAPPDATA%\Programs\claude-relay\claude-relay.exe` or the
-  installer again.
+  login; if it is stopped, open the **Claude relay** shortcut.
 - A work laptop's security software may block programs it does not recognize. If the installer
   says the relay did not start, check with your IT rules first.
 - If the network needs a corporate web proxy, set `HTTPS_PROXY` for your user: the relay uses
@@ -131,6 +147,6 @@ Run `uninstall-relay.ps1` from the same release. It removes the relay, the login
 ## Build
 
 ```sh
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.5.0" -o claude-relay-windows-amd64.exe .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.6.0" -o claude-relay-windows-amd64.exe .
 go test ./...
 ```

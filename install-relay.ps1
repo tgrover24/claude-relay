@@ -11,7 +11,7 @@ param(
     [string]$Exe
 )
 $ErrorActionPreference = 'Stop'
-$release = 'https://github.com/tgrover24/claude-relay/releases/download/v1.5.0'
+$release = 'https://github.com/tgrover24/claude-relay/releases/download/v1.6.0'
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\claude-relay'
 $target = Join-Path $dir 'claude-relay.exe'
 $settingsFile = Join-Path $HOME '.cliproxy'
@@ -48,9 +48,23 @@ if ($Exe) {
 }
 Write-Host "Installed $target"
 
-# 3. Start at every login, then start now.
-Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'claude-relay' -Value "`"$target`""
-Start-Process -FilePath $target -WindowStyle Hidden
+# 3. The icon by the clock starts the relay, at every login and now. The shortcuts bring it back.
+$iconFile = Join-Path $dir 'claude-relay.ico'
+Start-Process -FilePath $target -ArgumentList '-write-icon', "`"$iconFile`"" -Wait
+$shell = New-Object -ComObject WScript.Shell
+foreach ($folder in 'Desktop', 'Programs') {
+    try {
+        $link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath($folder)) 'Claude relay.lnk'))
+        $link.TargetPath = $target
+        $link.Arguments = '-tray'
+        $link.WorkingDirectory = $HOME
+        $link.IconLocation = "$iconFile,0"
+        $link.Description = 'Starts claude-relay, or opens its status page'
+        $link.Save()
+    } catch { Write-Warning "Could not make the shortcut in ${folder}: $($_.Exception.Message)" }
+}
+Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'claude-relay' -Value "`"$target`" -tray"
+Start-Process -FilePath $target -ArgumentList '-tray' -WorkingDirectory $HOME
 $status = $null
 for ($i = 0; $i -lt 20 -and -not $status; $i++) {
     Start-Sleep -Milliseconds 500
@@ -94,4 +108,5 @@ $codexLines = @("openai_base_url = `"$relayUrl/backend-api/codex`"") + $top + $r
 Write-Host "Codex now uses $relayUrl/backend-api/codex (backup: $codexConfig.before-relay)"
 $provider = $top | Where-Object { $_ -match '^\s*model_provider\s*=' -and $_ -notmatch '"openai"' }
 if ($provider) { Write-Warning "$codexConfig has '$provider', so Codex skips the relay. Remove that line to use it." }
+Write-Host 'The relay has an icon by the clock (it may be under the ^ arrow: drag it out to keep it in view).'
 Write-Host 'Restart T3 Code (or start a new thread) to pick it up. For the Codex fallback, run "codex login" once.'

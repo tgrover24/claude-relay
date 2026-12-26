@@ -22,6 +22,9 @@ if (Test-Path $codexConfig) {
     }
 }
 Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'claude-relay' -ErrorAction SilentlyContinue
+foreach ($folder in 'Desktop', 'Programs') {
+    Remove-Item (Join-Path ([Environment]::GetFolderPath($folder)) 'Claude relay.lnk') -ErrorAction SilentlyContinue
+}
 Get-Process claude-relay -ErrorAction SilentlyContinue | Stop-Process -Force
 Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA 'Programs\claude-relay') -ErrorAction SilentlyContinue
 Write-Host 'claude-relay removed. Start a new T3 Code thread (or restart Claude Code).'

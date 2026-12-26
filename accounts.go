@@ -217,10 +217,10 @@ func (r *relay) statusSnapshot() statusJSON {
 	return out
 }
 
-func (r *relay) statusJSON(w http.ResponseWriter) {
+func (r *relay) statusJSON(w http.ResponseWriter, in *http.Request) {
 	// An open status page asks every few seconds; keep what it shows fresh.
 	r.mu.Lock()
-	stale := time.Since(r.checkedAt) > 5*time.Second
+	stale := time.Since(r.checkedAt) > 5*time.Second && in.URL.Query().Get("quiet") == ""
 	r.mu.Unlock()
 	if stale {
 		select {

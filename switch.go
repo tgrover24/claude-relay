@@ -61,19 +61,27 @@ func ownPage(in *http.Request, listen string) bool {
 	return origin == "" || origin == "http://"+in.Host
 }
 
-// proxySwitch answers POST /relay/proxy with {"on":true} or {"on":false}. The new state is in
-// effect, and in the status it returns, by the time it answers.
-func (r *relay) proxySwitch(w http.ResponseWriter, in *http.Request) {
+// allowPost lets through only a POST from the relay's own page or a program on this laptop.
+func (r *relay) allowPost(w http.ResponseWriter, in *http.Request) bool {
 	if in.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "claude-relay: use POST", http.StatusMethodNotAllowed)
-		return
+		return false
 	}
 	r.mu.Lock()
 	listen := r.cfg.listen
 	r.mu.Unlock()
 	if !ownPage(in, listen) {
 		http.Error(w, "claude-relay: only the relay's own page can do this", http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+// proxySwitch answers POST /relay/proxy with {"on":true} or {"on":false}. The new state is in
+// effect, and in the status it returns, by the time it answers.
+func (r *relay) proxySwitch(w http.ResponseWriter, in *http.Request) {
+	if !r.allowPost(w, in) {
 		return
 	}
 	var want struct {

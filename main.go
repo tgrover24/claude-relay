@@ -17,6 +17,9 @@
 // RELAY_NOTIFY=off and RELAY_PROXY=off) and re-read on every health check, so edits apply
 // without a restart. The switch on the status page sets RELAY_PROXY (see switch.go).
 //
+// With -tray it shows an icon by the clock instead, which starts, stops and watches the relay
+// (see tray.go).
+//
 // http://127.0.0.1:8318/ shows which Claude account is answering (see accounts.go).
 package main
 
@@ -123,6 +126,8 @@ type relay struct {
 	checkNow     chan struct{}
 	// notifier shows a desktop notification; nil shows none.
 	notifier func(title, body string)
+	// quit ends the relay, after the current reply to POST /relay/stop.
+	quit func()
 
 	checkMu sync.Mutex // held for a whole check, and while the settings file is written; taken before mu
 
@@ -146,6 +151,7 @@ func newRelay(settingsPath string) *relay {
 		direct:       newTransport(true),
 		tailnet:      newTransport(false),
 		checkNow:     make(chan struct{}, 1),
+		quit:         func() { time.AfterFunc(200*time.Millisecond, func() { os.Exit(0) }) },
 		claude:       lane{name: "Claude", login: "claude.ai", upstream: "Anthropic"},
 		codex:        lane{name: "Codex", login: "ChatGPT", upstream: "ChatGPT"},
 	}
@@ -332,10 +338,13 @@ func (r *relay) ServeHTTP(w http.ResponseWriter, in *http.Request) {
 		r.status(w)
 		return
 	case in.URL.Path == "/relay/status.json":
-		r.statusJSON(w)
+		r.statusJSON(w, in)
 		return
 	case in.URL.Path == "/relay/proxy":
 		r.proxySwitch(w, in)
+		return
+	case in.URL.Path == "/relay/stop":
+		r.stopRelay(w, in)
 		return
 	case in.Method == http.MethodGet && (in.URL.Path == "/" || in.URL.Path == "/relay"):
 		r.statusPage(w)
@@ -587,7 +596,7 @@ func (r *relay) status(w http.ResponseWriter) {
 	}
 }
 
-func openLog() {
+func openLog(name string) {
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		return
@@ -596,7 +605,7 @@ func openLog() {
 	if os.MkdirAll(dir, 0o700) != nil {
 		return
 	}
-	path := filepath.Join(dir, "relay.log")
+	path := filepath.Join(dir, name)
 	if info, errStat := os.Stat(path); errStat == nil && info.Size() > 1<<20 {
 		_ = os.Rename(path, path+".old")
 	}
@@ -610,9 +619,24 @@ func main() {
 	home, _ := os.UserHomeDir()
 	settingsPath := flag.String("config", filepath.Join(home, ".cliproxy"), "settings file")
 	toStderr := flag.Bool("stderr", false, "log to stderr instead of the log file")
+	tray := flag.Bool("tray", false, "show an icon by the clock that starts, stops and watches the relay (Windows)")
+	iconFile := flag.String("write-icon", "", "save the program's icon as an .ico file, and exit")
 	flag.Parse()
+	if *iconFile != "" {
+		if err := writeIconFile(*iconFile); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if !*toStderr {
-		openLog()
+		if *tray {
+			openLog("tray.log")
+		} else {
+			openLog("relay.log")
+		}
+	}
+	if *tray {
+		os.Exit(runTray(*settingsPath))
 	}
 
 	r := newRelay(*settingsPath)
