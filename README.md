@@ -8,7 +8,7 @@ A local relay for Claude Code and the Codex CLI in front of a
 Setting up another machine follows [this path](docs/new-machine-setup.svg). PNG copies of both
 pictures are in [docs/](docs/) for slides and messages.
 
-For apps that start Claude Code themselves (T3 Code, the desktop app, IDE extensions) and for
+For apps that start Claude Code themselves (T3 Code, IDE extensions) and for
 the CLI. A small program runs on the laptop at `http://127.0.0.1:8318`, and Claude Code's
 `~/.claude/settings.json` points there with **only** `ANTHROPIC_BASE_URL`. Claude Code then keeps
 its claude.ai login, and for every request the relay decides:
@@ -132,6 +132,10 @@ Run `uninstall-relay.ps1` from the same release. It removes the relay, its short
 
 ## Limits
 
+- **The Claude desktop app does not use the relay**, not even its Code tab: it sets
+  `ANTHROPIC_BASE_URL` itself and ignores the one in `settings.json`
+  ([Claude Code docs](https://code.claude.com/docs/en/desktop)). It uses the account it is signed in
+  to, with that account's limits. Use T3 Code or the CLI for the proxy's accounts.
 - If the relay itself is not running, Claude Code and Codex cannot connect at all. It starts at every
   login; if it is stopped, open the **Claude relay** shortcut.
 - A work laptop's security software may block programs it does not recognize. If the installer
