@@ -103,6 +103,10 @@ Open **http://127.0.0.1:8318/** in a browser (bookmark it, or keep it in a pinne
   windows. The proxy learns those windows from Codex's replies, so they show "not known yet" until
   a Codex request has gone through it since it last started.
 
+A bar turns amber from 80% used and red at 100%. The page follows the light or dark setting of the
+computer; **Auto | Light | Dark** at the top right changes that for this browser. If the relay stops,
+an open page says so and since when.
+
 The page updates every 5 seconds. A Windows notification also appears when the account answering
 requests changes, and when the relay falls back to the claude.ai login or goes back to the proxy.
 To turn the notifications off, add `RELAY_NOTIFY=off` to `~/.cliproxy`.
@@ -151,6 +155,6 @@ Run `uninstall-relay.ps1` from the same release. It removes the relay, its short
 ## Build
 
 ```sh
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.6.0" -o claude-relay-windows-amd64.exe .
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=1.7.0" -o claude-relay-windows-amd64.exe .
 go test ./...
 ```
